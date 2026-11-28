@@ -1,29 +1,30 @@
 services:
-  backend:
+  server:
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      dockerfile: server/Dockerfile
     ports:
       - "8080:8080"
     environment:
-      - BACKEND_PORT=8080
+      - SERVER_PORT=8080
       - CATALOG_PATH=/app/config/catalog.json
       - DB_PATH=/data/store.db
     volumes:
       - backend_data:/data
 
-  frontend:
+  client:
     build:
       context: .
-      dockerfile: frontend/Dockerfile
+      dockerfile: client/Dockerfile
     ports:
       - "3000:3000"
     environment:
-      - FRONTEND_PORT=3000
-      - BACKEND_URL=http://backend:8080
-      - WEB_DIR=/app/frontend/web
+      - CLIENT_PORT=3000
+      - SERVER_URL=http://server:8080
+      - WEB_DIR=/app/client/web
     depends_on:
-      - backend
+      - server
 
 volumes:
+  # Keep the existing Compose volume so upgrades reuse the stored data.
   backend_data:

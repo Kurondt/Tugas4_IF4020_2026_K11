@@ -13,7 +13,7 @@
 			.then(r => r.json())
 			.then(d => {
 				document.getElementById("status").textContent =
-					`Client OK (${d.service}) -> Backend: ${d.backend_url}`;
+					`Client OK (${d.service}) -> Server: ${d.server_url}`;
 			})
 			.catch(() => {
 				document.getElementById("status").textContent = "Local client belum aktif.";

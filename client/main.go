@@ -10,8 +10,8 @@ import (
 )
 
 type ClientApp struct {
-	crypto     crypto.ClientCrypto
-	backendURL string
+	crypto    crypto.ClientCrypto
+	serverURL string
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -24,32 +24,32 @@ func (c *ClientApp) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /local/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
-			"status":      "ok",
-			"service":     "frontend-client",
-			"backend_url": c.backendURL,
+			"status":     "ok",
+			"service":    "client",
+			"server_url": c.serverURL,
 		})
 	})
 	webDir := os.Getenv("WEB_DIR")
 	if webDir == "" {
-		webDir = "frontend/web"
+		webDir = "client/web"
 	}
 	mux.Handle("/", http.FileServer(http.Dir(webDir)))
 	return mux
 }
 
 func main() {
-	port := os.Getenv("FRONTEND_PORT")
+	port := os.Getenv("CLIENT_PORT")
 	if port == "" {
 		port = "3000"
 	}
-	backendURL := os.Getenv("BACKEND_URL")
-	if backendURL == "" {
-		backendURL = "http://localhost:8080"
+	serverURL := os.Getenv("SERVER_URL")
+	if serverURL == "" {
+		serverURL = "http://localhost:8080"
 	}
 	app := &ClientApp{
-		crypto:     crypto.NewClientCrypto(),
-		backendURL: backendURL,
+		crypto:    crypto.NewClientCrypto(),
+		serverURL: serverURL,
 	}
-	log.Printf("frontend client listening on :%s (backend: %s)", port, backendURL)
+	log.Printf("client listening on :%s (server: %s)", port, serverURL)
 	log.Fatal(http.ListenAndServe(":"+port, app.routes()))
 }

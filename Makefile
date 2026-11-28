@@ -1,4 +1,4 @@
-.PHONY: all build compile test run-backend run-frontend run docker-up docker-down clean
+.PHONY: all build compile test run-server run-client run docker-up docker-down clean
 
 BIN_DIR := bin
 
@@ -9,22 +9,22 @@ compile:
 
 build:
 	mkdir -p $(BIN_DIR)
-	go build -o $(BIN_DIR)/backend ./backend
-	go build -o $(BIN_DIR)/frontend ./frontend
+	go build -o $(BIN_DIR)/server ./server
+	go build -o $(BIN_DIR)/client ./client
 
 test:
 	go test -v ./...
 
-run-backend: build
-	./$(BIN_DIR)/backend
+run-server: build
+	./$(BIN_DIR)/server
 
-run-frontend: build
-	./$(BIN_DIR)/frontend
+run-client: build
+	./$(BIN_DIR)/client
 
 run: build
 	@trap 'kill 0' EXIT; \
-	./$(BIN_DIR)/backend & \
-	./$(BIN_DIR)/frontend & \
+	./$(BIN_DIR)/server & \
+	./$(BIN_DIR)/client & \
 	wait
 
 docker-up:
