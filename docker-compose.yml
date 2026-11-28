@@ -21,7 +21,6 @@ services:
     environment:
       - CLIENT_PORT=3000
       - SERVER_URL=http://server:8080
-      - WEB_DIR=/app/client/web
     depends_on:
       - server
 

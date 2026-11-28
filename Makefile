@@ -1,24 +1,35 @@
-.PHONY: all build compile test run-server run-client run docker-up docker-down clean
+.PHONY: all build build-server build-client compile test run-server run-client run docker-up docker-down clean
 
 BIN_DIR := bin
+FRONTEND_DIR := client/frontend
 
-all: test build
+all: build
+	$(MAKE) test
 
 compile:
 	go build ./...
 
-build:
+build: build-server build-client
+
+build-server:
 	mkdir -p $(BIN_DIR)
 	go build -o $(BIN_DIR)/server ./server
+
+$(FRONTEND_DIR)/node_modules/.package-lock.json: $(FRONTEND_DIR)/package.json $(FRONTEND_DIR)/package-lock.json
+	npm --prefix $(FRONTEND_DIR) ci --include=dev
+
+build-client: $(FRONTEND_DIR)/node_modules/.package-lock.json
+	npm --prefix $(FRONTEND_DIR) run build
+	mkdir -p $(BIN_DIR)
 	go build -o $(BIN_DIR)/client ./client
 
 test:
 	go test -v ./...
 
-run-server: build
+run-server: build-server
 	./$(BIN_DIR)/server
 
-run-client: build
+run-client: build-client
 	./$(BIN_DIR)/client
 
 run: build
@@ -34,4 +45,4 @@ docker-down:
 	docker compose down
 
 clean:
-	rm -rf $(BIN_DIR)
+	rm -rf $(BIN_DIR) $(FRONTEND_DIR)/dist
