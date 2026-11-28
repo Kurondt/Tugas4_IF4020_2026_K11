@@ -22,7 +22,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "backend"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "server"})
 	})
 	mux.HandleFunc("GET /catalog", s.handleCatalog)
 	mux.HandleFunc("POST /activate", s.handleNotImplemented)
@@ -50,15 +50,15 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNotImplemented(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "endpoint stub - ready for backend implementation"})
+	writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "endpoint stub - ready for server implementation"})
 }
 
 func main() {
-	port := os.Getenv("BACKEND_PORT")
+	port := os.Getenv("SERVER_PORT")
 	if port == "" {
 		port = "8080"
 	}
 	srv := &Server{eval: crypto.NewServerEvaluator()}
-	log.Printf("backend listening on :%s", port)
+	log.Printf("server listening on :%s", port)
 	log.Fatal(http.ListenAndServe(":"+port, srv.routes()))
 }

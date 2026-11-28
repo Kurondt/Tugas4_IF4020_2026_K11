@@ -1,6 +1,6 @@
 # Tugas 4 IF4020 Kriptografi — CKKS Encrypted Online Store
 
-Implementasi sistem transaksi toko daring berbasis **Fully Homomorphic Encryption (FHE) CKKS** (Go + Lattigo) dengan arsitektur dua proses terpisah (`frontend` sebagai local client + Web GUI, `backend` sebagai cloud store server).
+Implementasi sistem transaksi toko daring berbasis **Fully Homomorphic Encryption (FHE) CKKS** (Go + Lattigo) dengan dua proses terpisah. `client` menjalankan klien lokal beserta antarmuka web, sedangkan `server` menjalankan layanan toko di cloud.
 
 ---
 
@@ -8,8 +8,8 @@ Implementasi sistem transaksi toko daring berbasis **Fully Homomorphic Encryptio
 
 ```
 ├── crypto/      # [Orang 1] Interface CKKS, implementasi Lattigo, mock, contract test, benchmark
-├── backend/     # [Orang 2] Store REST API (:8080), validasi, persistent storage (SQLite)
-├── frontend/    # [Orang 3] Local Go Client Service (:3000), key export/import, Web GUI (frontend/web/)
+├── server/      # [Orang 2] Store REST API (:8080), validasi, persistent storage (SQLite)
+├── client/      # [Orang 3] Local Go Client Service (:3000), key export/import, Web GUI (client/web/)
 ├── config/      # Konfigurasi 2 profil CKKS (ckks_profiles.json) & katalog/diskon (catalog.json)
 ├── Makefile     # Workflow compile, build, test, run
 └── docker-compose.yml
@@ -35,11 +35,11 @@ Semua data biner (parameter, kunci, *ciphertext*) dipertukarkan sebagai **string
 - `EvalTransact(pub PublicArtifacts, balanceCTB64, qtyCTB64 string, price, discountRate, fixedCut float64) (TransactEvalResult, error)`
 - `EvalBatchSIMD(pub PublicArtifacts, qtyVecCTB64 string, items []BatchItem) (BatchEvalResult, error)` *(Bonus +7)*
 
-> `backend` cukup memanggil `crypto.NewServerEvaluator()` dan `frontend` cukup memanggil `crypto.NewClientCrypto()`. Implementasi di balik keduanya saat ini memakai mock internal (`crypto/mock.go`). Saat implementasi Lattigo selesai, pengembang kripto cukup mengganti return value di `NewClientCrypto()` dan `NewServerEvaluator()` tanpa mengubah kode di `backend/` maupun `frontend/`.
+> `server` cukup memanggil `crypto.NewServerEvaluator()` dan `client` cukup memanggil `crypto.NewClientCrypto()`. Implementasi di balik keduanya saat ini memakai mock internal (`crypto/mock.go`). Saat implementasi Lattigo selesai, pengembang kripto cukup mengganti return value di `NewClientCrypto()` dan `NewServerEvaluator()` tanpa mengubah kode di `server/` maupun `client/`.
 
 ---
 
-## 3. Kontrak REST API (`backend` — `:8080`)
+## 3. Kontrak REST API `server` (`:8080`)
 
 Status kode konsisten:
 - `200 OK` / `201 Created`: Berhasil.
@@ -156,7 +156,7 @@ Mengembalikan daftar produk & aturan diskon dari `config/catalog.json` (beserta 
 
 ---
 
-## 4. Berkas Kunci Lokal (`frontend`)
+## 4. Berkas Kunci Lokal (`client`)
 
 Ekspor/impor berkas lokal di sisi klien:
 - `params.bin` — parameter publik CKKS
@@ -172,14 +172,14 @@ Ekspor/impor berkas lokal di sisi klien:
 ```bash
 make compile       # Cek kompilasi seluruh package
 make test          # Jalankan unit & contract test
-make build         # Build binary ke bin/backend & bin/frontend
-make run           # Jalankan backend (:8080) & frontend (:3000) bersamaan
-make run-backend   # Jalankan backend saja (:8080)
-make run-frontend  # Jalankan frontend saja (:3000)
+make build         # Build binary ke bin/server & bin/client
+make run           # Jalankan server (:8080) & client (:3000) bersamaan
+make run-server    # Jalankan server saja (:8080)
+make run-client    # Jalankan client saja (:3000)
 ```
 
 ### Docker
 ```bash
-make docker-up     # Build & jalankan backend (:8080) + frontend (:3000)
+make docker-up     # Build & jalankan server (:8080) + client (:3000)
 make docker-down   # Hentikan container
 ```
