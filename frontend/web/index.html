@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>CKKS Encrypted Store</title>
+</head>
+<body>
+	<h1>CKKS Encrypted Store (Client GUI)</h1>
+	<p id="status">Memeriksa koneksi local client...</p>
+	<script>
+		fetch("/local/health")
+			.then(r => r.json())
+			.then(d => {
+				document.getElementById("status").textContent =
+					`Client OK (${d.service}) -> Backend: ${d.backend_url}`;
+			})
+			.catch(() => {
+				document.getElementById("status").textContent = "Local client belum aktif.";
+			});
+	</script>
+</body>
+</html>
