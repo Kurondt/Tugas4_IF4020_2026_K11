@@ -1,0 +1,21 @@
+{
+	"default_profile": "profile_a",
+	"profiles": {
+		"profile_a": {
+			"name": "profile_a",
+			"log_n": 13,
+			"log_q": [60, 40, 40, 60],
+			"log_p": [60],
+			"log_default_scale": 40,
+			"security_bits": 128
+		},
+		"profile_b": {
+			"name": "profile_b",
+			"log_n": 14,
+			"log_q": [60, 45, 45, 45, 60],
+			"log_p": [60],
+			"log_default_scale": 45,
+			"security_bits": 128
+		}
+	}
+}

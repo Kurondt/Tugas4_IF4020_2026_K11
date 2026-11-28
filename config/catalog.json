@@ -1,0 +1,14 @@
+{
+	"products": [
+		{ "id": "PRD-001", "num_id": 1, "name": "Strawberry Cake", "price": 12500.0 },
+		{ "id": "PRD-002", "num_id": 2, "name": "Matcha Tart", "price": 25000.0 },
+		{ "id": "PRD-003", "num_id": 3, "name": "Espresso Blend", "price": 18000.0 },
+		{ "id": "PRD-004", "num_id": 4, "name": "Croissant Box", "price": 45000.0 }
+	],
+	"discounts": [
+		{ "code": "NONE", "num_id": 0, "rate": 0.0, "fixed_cut": 0.0 },
+		{ "code": "DISC10", "num_id": 1, "rate": 0.1, "fixed_cut": 0.0 },
+		{ "code": "CUT500", "num_id": 2, "rate": 0.0, "fixed_cut": 500.0 },
+		{ "code": "COMBO10", "num_id": 3, "rate": 0.1, "fixed_cut": 500.0 }
+	]
+}
