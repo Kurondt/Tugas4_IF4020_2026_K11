@@ -9,7 +9,7 @@ Implementasi sistem transaksi toko daring berbasis **Fully Homomorphic Encryptio
 ```
 ├── crypto/      # [Orang 1] Interface CKKS, implementasi Lattigo, mock, contract test, benchmark
 ├── server/      # [Orang 2] Store REST API (:8080), validasi, persistent storage (SQLite)
-├── client/      # [Orang 3] Local Go Client Service (:3000), key export/import, Web GUI (client/web/)
+├── client/      # [Orang 3] Local Go Client Service (:3000), key export/import, Web GUI (client/frontend/)
 ├── config/      # Konfigurasi 2 profil CKKS (ckks_profiles.json) & katalog/diskon (catalog.json)
 ├── Makefile     # Workflow compile, build, test, run
 └── docker-compose.yml
@@ -169,10 +169,13 @@ Ekspor/impor berkas lokal di sisi klien:
 ## 5. Build, Compile, Test & Run
 
 ### Lokal (via `Makefile`)
+
+Build klien memerlukan Node.js 22.18 atau lebih baru dalam seri 22, atau Node.js 24.12 ke atas. `make run-client` membangun aplikasi Vite dan menyajikannya di `http://localhost:3000`.
+
 ```bash
 make compile       # Cek kompilasi seluruh package
 make test          # Jalankan unit & contract test
-make build         # Build binary ke bin/server & bin/client
+make build         # Build aset Vite serta bin/server dan bin/client
 make run           # Jalankan server (:8080) & client (:3000) bersamaan
 make run-server    # Jalankan server saja (:8080)
 make run-client    # Jalankan client saja (:3000)
