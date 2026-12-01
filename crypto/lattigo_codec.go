@@ -18,7 +18,7 @@ func marshalToB64(m encoding.BinaryMarshaler) (string, error) {
 	return base64.StdEncoding.EncodeToString(raw), nil
 }
 
-func unmarshalFromB64(b64 string, u encoding.BinaryUnmarshaler) error {
+func unmarshalFromB64(b64 string, u encoding.BinaryUnmarshaler) (err error) {
 	if b64 == "" {
 		return errors.New("empty base64 payload")
 	}
@@ -29,7 +29,12 @@ func unmarshalFromB64(b64 string, u encoding.BinaryUnmarshaler) error {
 	if len(raw) == 0 {
 		return errors.New("empty binary payload")
 	}
-	if err := u.UnmarshalBinary(raw); err != nil {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("binary unmarshal panicked on malformed input: %v", r)
+		}
+	}()
+	if err = u.UnmarshalBinary(raw); err != nil {
 		return fmt.Errorf("binary unmarshal failed: %w", err)
 	}
 	return nil

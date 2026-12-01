@@ -9,5 +9,5 @@ type ClientCrypto interface {
 }
 
 func NewClientCrypto() ClientCrypto {
-	return &mockClientCrypto{}
+	return NewLattigoClientCrypto()
 }

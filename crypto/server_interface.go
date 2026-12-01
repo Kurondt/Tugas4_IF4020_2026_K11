@@ -9,5 +9,5 @@ type ServerEvaluator interface {
 }
 
 func NewServerEvaluator() ServerEvaluator {
-	return &mockServerEvaluator{}
+	return NewLattigoServerEvaluator()
 }
