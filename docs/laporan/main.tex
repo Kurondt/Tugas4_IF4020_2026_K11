@@ -1,0 +1,149 @@
+% !TeX program = xelatex
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage{fontspec}
+\IfFontExistsTF{Times New Roman}{
+  \setmainfont{Times New Roman}
+}{
+  \setmainfont{TeX Gyre Termes}
+}
+\usepackage[provide=*,indonesian]{babel}
+\usepackage{lipsum}
+\input{identitas}
+
+\usepackage[a4paper,margin=2.54cm,footskip=1.45cm]{geometry}
+\usepackage{setspace}
+\setstretch{1.15}
+\setlength{\parindent}{1.27cm}
+\setlength{\parskip}{0.2\baselineskip}
+\usepackage{indentfirst,microtype}
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\tolerance=2000
+\emergencystretch=3em
+\usepackage{fancyhdr}
+\fancypagestyle{laporan}{
+  \fancyhf{}
+  \fancyfoot[L]{\small \KodeMK\ \NamaMK}
+  \fancyfoot[R]{\small \thepage}
+  \renewcommand{\headrulewidth}{0pt}
+}
+\fancypagestyle{plain}[laporan]{}
+\pagestyle{laporan}
+
+\usepackage{titlesec,titletoc}
+\renewcommand{\thechapter}{\Roman{chapter}}
+\renewcommand{\thesection}{\arabic{chapter}.\arabic{section}}
+\renewcommand{\thefigure}{\arabic{chapter}.\arabic{figure}}
+\renewcommand{\thetable}{\arabic{chapter}.\arabic{table}}
+\renewcommand{\theequation}{\arabic{chapter}.\arabic{equation}}
+\titleformat{\chapter}[display]
+  {\centering\bfseries\fontsize{16}{20}\selectfont}
+  {\chaptername\ \thechapter}{4pt}{}
+\titleformat{name=\chapter,numberless}[display]
+  {\centering\bfseries\fontsize{16}{20}\selectfont}{}{0pt}{}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+\titleformat{\section}
+  {\bfseries\fontsize{13}{16}\selectfont}{\thesection.}{0.6em}{}
+\titleformat{\subsection}
+  {\bfseries\normalsize}{\thesubsection.}{0.6em}{}
+\titlespacing*{\section}{0pt}{12pt}{5pt}
+\titlespacing*{\subsection}{0pt}{8pt}{4pt}
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+\titlecontents{chapter}[0pt]{\addvspace{6pt}\bfseries}
+  {BAB \thecontentslabel\quad}{}
+  {\titlerule*[0.6pc]{.}\contentspage}
+\titlecontents{section}[2.6em]{}
+  {\contentslabel{2.6em}}{}{\titlerule*[0.6pc]{.}\contentspage}
+\titlecontents{subsection}[5.8em]{}
+  {\contentslabel{3.2em}}{}{\titlerule*[0.6pc]{.}\contentspage}
+
+\usepackage{graphicx,float,booktabs,tabularx,array,longtable}
+\graphicspath{{gambar/}}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,labelsep=period}
+\usepackage{amsmath,amssymb,enumitem,xcolor,listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\setlist{topsep=4pt,itemsep=2pt,parsep=0pt}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  numbers=left,numberstyle=\tiny,numbersep=8pt,
+  frame=single,rulecolor=\color{black!30},
+  backgroundcolor=\color{black!3},breaklines=true,breakatwhitespace=true,
+  columns=fullflexible,keepspaces=true,showstringspaces=false,
+  tabsize=4,captionpos=b
+}
+\usepackage{xurl}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+\urlstyle{same}
+\AtBeginDocument{
+  \renewcommand{\chaptername}{BAB}
+  \renewcommand{\contentsname}{DAFTAR ISI}
+  \renewcommand{\listfigurename}{DAFTAR GAMBAR}
+  \renewcommand{\listtablename}{DAFTAR TABEL}
+  \renewcommand{\bibname}{DAFTAR PUSTAKA}
+  \renewcommand{\figurename}{Gambar}
+  \renewcommand{\tablename}{Tabel}
+  \renewcommand{\lstlistingname}{Kode}
+  \renewcommand{\thelstlisting}{\arabic{chapter}.\arabic{lstlisting}}
+  \hypersetup{pdftitle={\JudulLaporan},pdfauthor={Kelompok \NomorKelompok}}
+}
+
+\newcommand{\BabTanpaNomor}[1]{%
+  \chapter*{#1}%
+  \addcontentsline{toc}{chapter}{#1}%
+}
+
+\begin{document}
+\begin{titlepage}
+  \centering
+  {\bfseries\fontsize{16}{20}\selectfont \JenisLaporan\ \KodeMK\par}
+  \vspace{8pt}
+  {\fontsize{16}{20}\selectfont \NamaMK\par}
+  \vspace{8pt}
+  {\bfseries\fontsize{16}{20}\selectfont \JudulLaporan\par}
+  \vspace{6pt}
+  {Kelompok \NomorKelompok\par}
+  \vspace{0.8cm}
+  \IfFileExists{gambar/\FotoKelompok}{%
+    \includegraphics[width=0.70\textwidth,height=5.5cm,keepaspectratio]{\FotoKelompok}%
+  }{%
+    \fbox{\parbox[c][5.5cm][c]{0.68\textwidth}{\centering Foto kelompok}}%
+  }\par
+  \vspace{0.8cm}
+  {\fontsize{14}{18}\selectfont
+    Disusun oleh\par\vspace{6pt}
+    \begin{tabular}{@{}l@{\hspace{1cm}}l@{}}
+      \NamaSatu & \NIMSatu\\
+      \NamaDua & \NIMDua\\
+      \ifTigaAnggota \NamaTiga & \NIMTiga\\ \fi
+    \end{tabular}\par}
+  \vfill
+  {\bfseries\fontsize{14}{19}\selectfont
+    \ProgramStudi\par \Fakultas\par \Institusi\par
+    \AlamatInstitusi\par \TahunAkademik\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+\input{bagian/0_pernyataan}
+\begingroup
+\setstretch{1.0}\small
+\tableofcontents
+\listoffigures
+\listoftables
+\endgroup
+\clearpage
+
+\pagenumbering{arabic}
+% Urutan bab mengikuti pedoman Tugas 4. Sesuaikan judul contoh subbab dan
+% ganti teks \lipsum di berkas masing-masing dalam folder bagian/.
+\input{bagian/1_pendahuluan}
+\input{bagian/2_dasar_teori}
+\input{bagian/3_perancangan_sistem}
+\input{bagian/4_implementasi_simulasi}
+\input{bagian/5_pengujian_analisis}
+\input{bagian/6_kesimpulan}
+\input{bagian/7_pustaka}
+\input{bagian/8_lampiran}
+\end{document}
