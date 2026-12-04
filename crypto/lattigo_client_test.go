@@ -14,6 +14,13 @@ func TestLoadProfilesAndBuildParameters(t *testing.T) {
 	if pf.DefaultProfile != "profile_a" {
 		t.Errorf("expected default_profile=profile_a, got %q", pf.DefaultProfile)
 	}
+	defProf, err := pf.ProfileByName("")
+	if err != nil || defProf.Name != "profile_a" {
+		t.Fatalf("ProfileByName(\"\") = %+v, err=%v", defProf, err)
+	}
+	if _, err := pf.ProfileByName("nonexistent"); err == nil {
+		t.Error("expected unknown profile name to return error")
+	}
 	for _, name := range []string{"profile_a", "profile_b"} {
 		prof, ok := pf.Profiles[name]
 		if !ok {

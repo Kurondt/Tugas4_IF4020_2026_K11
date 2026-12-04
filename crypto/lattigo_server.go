@@ -61,7 +61,9 @@ func (s *lattigoServerEvaluator) EvalTopup(pub PublicArtifacts, balanceCTB64, to
 	eval := ckks.NewEvaluator(params, evk)
 
 	start := time.Now()
-	alignLevels(eval, balCT, topCT)
+	if err := alignLevelsAndVerifyScale(eval, balCT, topCT); err != nil {
+		return TopupEvalResult{}, fmt.Errorf("align balance and topup: %w", err)
+	}
 	newBalCT, err := eval.AddNew(balCT, topCT)
 	if err != nil {
 		return TopupEvalResult{}, fmt.Errorf("homomorphic topup add: %w", err)
@@ -134,7 +136,9 @@ func (s *lattigoServerEvaluator) EvalTransact(pub PublicArtifacts, balanceCTB64,
 	}
 
 	// 2. Align balance and bill levels, then compute c'_b = c_b - c_t.
-	alignLevels(eval, balCT, billCT)
+	if err := alignLevelsAndVerifyScale(eval, balCT, billCT); err != nil {
+		return TransactEvalResult{}, fmt.Errorf("align balance and bill: %w", err)
+	}
 	newBalCT, err := eval.SubNew(balCT, billCT)
 	if err != nil {
 		return TransactEvalResult{}, fmt.Errorf("homomorphic balance subtract: %w", err)
@@ -299,6 +303,14 @@ func encryptAtLevelAndScale(
 		return nil, err
 	}
 	return encryptor.EncryptNew(pt)
+}
+
+func alignLevelsAndVerifyScale(eval *ckks.Evaluator, a, b *rlwe.Ciphertext) error {
+	if a.Scale.Cmp(b.Scale) != 0 {
+		return fmt.Errorf("ciphertext scale mismatch: %.6g vs %.6g", a.Scale.Float64(), b.Scale.Float64())
+	}
+	alignLevels(eval, a, b)
+	return nil
 }
 
 func alignLevels(eval *ckks.Evaluator, a, b *rlwe.Ciphertext) {

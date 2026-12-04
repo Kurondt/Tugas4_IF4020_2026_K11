@@ -1,4 +1,4 @@
-.PHONY: all build build-server build-client compile test run-server run-client run docker-up docker-down clean
+.PHONY: all build build-server build-client compile test bench run-server run-client run docker-up docker-down clean
 
 BIN_DIR := bin
 FRONTEND_DIR := client/frontend
@@ -25,6 +25,9 @@ build-client: $(FRONTEND_DIR)/node_modules/.package-lock.json
 
 test:
 	go test -v ./...
+
+bench:
+	go run ./cmd/bench -out-dir benchmarks -warmup 5 -runs 30
 
 run-server: build-server
 	./$(BIN_DIR)/server
