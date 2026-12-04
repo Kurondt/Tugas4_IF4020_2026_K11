@@ -1,4 +1,4 @@
-.PHONY: all build build-server build-client compile test bench run-server run-client run docker-up docker-down clean
+.PHONY: all build build-server build-client compile test bench run-server run-client run docker-up docker-down report clean
 
 BIN_DIR := bin
 FRONTEND_DIR := client/frontend
@@ -46,6 +46,9 @@ docker-up:
 
 docker-down:
 	docker compose down
+
+report:
+	$(MAKE) -C docs/laporan
 
 clean:
 	rm -rf $(BIN_DIR) $(FRONTEND_DIR)/dist
