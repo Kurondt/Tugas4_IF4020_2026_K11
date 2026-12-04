@@ -37,6 +37,18 @@ func LoadProfiles(path string) (ProfilesFile, error) {
 	return pf, nil
 }
 
+// ProfileByName looks up a named profile (or DefaultProfile when name is empty).
+func (pf ProfilesFile) ProfileByName(name string) (ProfileConfig, error) {
+	if name == "" {
+		name = pf.DefaultProfile
+	}
+	prof, ok := pf.Profiles[name]
+	if !ok {
+		return ProfileConfig{}, fmt.Errorf("unknown CKKS profile %q", name)
+	}
+	return prof, nil
+}
+
 func BuildCKKSParameters(profile ProfileConfig) (ckks.Parameters, error) {
 	if profile.LogN <= 0 {
 		return ckks.Parameters{}, errors.New("invalid profile: log_n must be positive")

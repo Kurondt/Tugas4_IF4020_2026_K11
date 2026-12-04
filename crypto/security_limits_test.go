@@ -2,7 +2,10 @@ package crypto
 
 import (
 	"encoding/base64"
+	"fmt"
 	"math"
+	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/tuneinsight/lattigo/v6/core/rlwe"
@@ -202,5 +205,162 @@ func TestU09_MismatchedRelinearizationKey(t *testing.T) {
 
 	if billErr == nil && math.Abs(gotBill-22000.0) < 10.0 {
 		t.Fatalf("U09 failed: mismatched rlk still produced accurate bill %.6f", gotBill)
+	}
+}
+
+func TestValidationEdgeCasesScaleAndDegree(t *testing.T) {
+	pf := loadTestProfiles(t)
+	if _, err := pf.ProfileByName(""); err != nil {
+		t.Fatalf("ProfileByName empty (default) failed: %v", err)
+	}
+	if _, err := pf.ProfileByName("nonexistent"); err == nil {
+		t.Fatal("expected unknown profile name to fail")
+	}
+
+	cc := NewClientCrypto()
+	se := NewServerEvaluator()
+
+	for _, name := range []string{"profile_a", "profile_b"} {
+		t.Run(name, func(t *testing.T) {
+			kb, err := cc.GenerateKeys(pf.Profiles[name])
+			if err != nil {
+				t.Fatalf("GenerateKeys: %v", err)
+			}
+			pub := PublicArtifacts{ParamsB64: kb.ParamsB64, PublicB64: kb.PublicB64, RelinB64: kb.RelinB64}
+			params, err := decodeParams(kb.ParamsB64)
+			if err != nil {
+				t.Fatalf("decodeParams: %v", err)
+			}
+
+			// Verify EvalTransact restores exact DefaultScale on both billCT and updated balanceCT.
+			balCTB64, _ := cc.EncryptScalar(kb.ParamsB64, kb.PublicB64, 100000.0)
+			qtyCTB64, _ := cc.EncryptScalar(kb.ParamsB64, kb.PublicB64, 2.0)
+			txRes, err := se.EvalTransact(pub, balCTB64, qtyCTB64, 12500.0, 0.1, 500.0)
+			if err != nil {
+				t.Fatalf("EvalTransact: %v", err)
+			}
+			billCT, err := decodeCiphertext(params, txRes.BillCTB64)
+			if err != nil {
+				t.Fatalf("decode billCT: %v", err)
+			}
+			newBalCT, err := decodeCiphertext(params, txRes.BalanceCTB64)
+			if err != nil {
+				t.Fatalf("decode newBalCT: %v", err)
+			}
+			if billCT.Scale.Cmp(params.DefaultScale()) != 0 {
+				t.Errorf("billCT scale %v != DefaultScale %v", billCT.Scale.Float64(), params.DefaultScale().Float64())
+			}
+			if newBalCT.Scale.Cmp(params.DefaultScale()) != 0 {
+				t.Errorf("newBalCT scale %v != DefaultScale %v", newBalCT.Scale.Float64(), params.DefaultScale().Float64())
+			}
+
+			// Truncated binary ciphertext must fail cleanly.
+			rawCT, _ := base64.StdEncoding.DecodeString(balCTB64)
+			truncB64 := base64.StdEncoding.EncodeToString(rawCT[:len(rawCT)/4])
+			if err := se.ValidateCiphertext(kb.ParamsB64, truncB64); err == nil {
+				t.Error("expected truncated ciphertext binary to fail ValidateCiphertext")
+			}
+
+			// Unrelinearized degree-2 ciphertext must be rejected by ValidateCiphertext / EvalTopup.
+			ctObj, _ := decodeCiphertext(params, balCTB64)
+			rlk, _ := decodeRelinKey(params, kb.RelinB64)
+			eval := ckks.NewEvaluator(params, rlwe.NewMemEvaluationKeySet(rlk))
+			deg2CT, err := eval.MulNew(ctObj, ctObj)
+			if err != nil {
+				t.Fatalf("MulNew: %v", err)
+			}
+			deg2B64, err := marshalToB64(deg2CT)
+			if err != nil {
+				t.Fatalf("marshal deg2: %v", err)
+			}
+			if err := se.ValidateCiphertext(kb.ParamsB64, deg2B64); err == nil {
+				t.Error("expected degree-2 ciphertext to fail ValidateCiphertext")
+			}
+			if _, err := se.EvalTopup(pub, balCTB64, deg2B64); err == nil {
+				t.Error("expected degree-2 ciphertext to fail EvalTopup")
+			}
+
+			// Mismatched ciphertext scales must be rejected cleanly by EvalTopup.
+			rescaledDeg2, err := eval.RelinearizeNew(deg2CT)
+			if err != nil {
+				t.Fatalf("RelinearizeNew: %v", err)
+			}
+			// Do NOT rescale: rescaledDeg2 has scale = DefaultScale^2 != DefaultScale.
+			wrongScaleB64, err := marshalToB64(rescaledDeg2)
+			if err != nil {
+				t.Fatalf("marshal wrongScale: %v", err)
+			}
+			if _, err := se.EvalTopup(pub, balCTB64, wrongScaleB64); err == nil {
+				t.Error("expected EvalTopup with mismatched scale to fail")
+			}
+
+			// Verify config/catalog.json also parses cleanly if present.
+			if _, err := LoadProfiles(filepath.Join("..", "config", "ckks_profiles.json")); err != nil {
+				t.Errorf("LoadProfiles: %v", err)
+			}
+		})
+	}
+}
+
+func TestConcurrentClientAndServerEvaluation(t *testing.T) {
+	pf := loadTestProfiles(t)
+	cc := NewClientCrypto()
+	se := NewServerEvaluator()
+
+	kb, err := cc.GenerateKeys(pf.Profiles["profile_a"])
+	if err != nil {
+		t.Fatalf("GenerateKeys: %v", err)
+	}
+	pub := PublicArtifacts{ParamsB64: kb.ParamsB64, PublicB64: kb.PublicB64, RelinB64: kb.RelinB64}
+
+	const workers = 6
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			balCT, err := cc.EncryptScalar(kb.ParamsB64, kb.PublicB64, 100000.0)
+			if err != nil {
+				errs <- err
+				return
+			}
+			topCT, err := cc.EncryptScalar(kb.ParamsB64, kb.PublicB64, 5000.0)
+			if err != nil {
+				errs <- err
+				return
+			}
+			topRes, err := se.EvalTopup(pub, balCT, topCT)
+			if err != nil {
+				errs <- err
+				return
+			}
+			qtyCT, err := cc.EncryptScalar(kb.ParamsB64, kb.PublicB64, 2.0)
+			if err != nil {
+				errs <- err
+				return
+			}
+			txRes, err := se.EvalTransact(pub, topRes.BalanceCTB64, qtyCT, 12500.0, 0.1, 500.0)
+			if err != nil {
+				errs <- err
+				return
+			}
+			got, err := cc.DecryptScalar(kb.ParamsB64, kb.SecretB64, txRes.BalanceCTB64)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if math.Abs(got-83000.0) > 1e-1 {
+				errs <- fmt.Errorf("concurrent worker got=%.6f, want 83000", got)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent worker error: %v", err)
+		}
 	}
 }

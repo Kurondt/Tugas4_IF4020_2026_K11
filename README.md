@@ -174,12 +174,29 @@ Build klien memerlukan Node.js 22.18 atau lebih baru dalam seri 22, atau Node.js
 
 ```bash
 make compile       # Cek kompilasi seluruh package
-make test          # Jalankan unit & contract test
+make test          # Jalankan unit, contract, dan crypto test (U01-U09 + SIMD + accuracy chains)
+make bench         # Jalankan benchmark performa (5 warmup + 30 run) & akurasi 2 profil -> benchmarks/
 make build         # Build aset Vite serta bin/server dan bin/client
 make run           # Jalankan server (:8080) & client (:3000) bersamaan
 make run-server    # Jalankan server saja (:8080)
 make run-client    # Jalankan client saja (:3000)
 ```
+
+---
+
+## 6. Pustaka Kripto & Parameter CKKS
+
+- **Pustaka FHE**: `github.com/tuneinsight/lattigo/v6` versi **v6.2.0** (Go `1.24+`, optimasi NTT dan pemeriksaan keamanan bawaan aktif).
+- **Dokumentasi**: https://pkg.go.dev/github.com/tuneinsight/lattigo/v6
+- **Profil Parameter (`config/ckks_profiles.json`)**:
+  - `profile_a` *(default)*: `log_n = 13` ($N = 8192$, 4096 slot), `log_q = [55, 40, 40]`, `log_p = [55]`, `log_default_scale = 40` ($\Delta = 2^{40}$, kedalaman perkalian = 2, $\log_2(QP) = 190 \le 218$ untuk keamanan RLWE 128-bit).
+  - `profile_b`: `log_n = 14` ($N = 16384$, 8192 slot), `log_q = [60, 45, 45, 45]`, `log_p = [60]`, `log_default_scale = 45` ($\Delta = 2^{45}$, kedalaman perkalian = 3, $\log_2(QP) = 255 \le 438$ untuk keamanan RLWE 128-bit).
+- **Pengujian & Benchmark**:
+  - `go test -v ./crypto/... ./cmd/bench/...` menjalankan skenario U01–U09, uji kedalaman perkalian, *tampering*, isolasi kunci, Bonus SIMD (2 & 8 item), serta 5 rangkaian transaksi berurutan pada kedua profil.
+  - `make bench` menghasilkan data mentah CSV/JSON dan ringkasan di folder `benchmarks/`. Untuk benchmark *end-to-end* HTTP + SQLite saat server berjalan di `:8080`, jalankan:
+    ```bash
+    go run ./cmd/bench -out-dir benchmarks -warmup 5 -runs 30 -server-url http://localhost:8080
+    ```
 
 ### Docker
 ```bash
