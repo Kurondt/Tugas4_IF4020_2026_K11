@@ -7,7 +7,8 @@
 			"log_q": [55, 40, 40],
 			"log_p": [55],
 			"log_default_scale": 40,
-			"security_bits": 128
+			"security_bits": 128,
+			"client_max_abs": 500000
 		},
 		"profile_b": {
 			"name": "profile_b",
@@ -15,7 +16,8 @@
 			"log_q": [60, 45, 45, 45],
 			"log_p": [60],
 			"log_default_scale": 45,
-			"security_bits": 128
+			"security_bits": 128,
+			"client_max_abs": 5000000
 		}
 	}
 }

@@ -1,12 +1,13 @@
 package crypto
 
 type ProfileConfig struct {
-	Name            string `json:"name"`
-	LogN            int    `json:"log_n"`
-	LogQ            []int  `json:"log_q"`
-	LogP            []int  `json:"log_p"`
-	LogDefaultScale int    `json:"log_default_scale"`
-	SecurityBits    int    `json:"security_bits"`
+	Name            string  `json:"name"`
+	LogN            int     `json:"log_n"`
+	LogQ            []int   `json:"log_q"`
+	LogP            []int   `json:"log_p"`
+	LogDefaultScale int     `json:"log_default_scale"`
+	SecurityBits    int     `json:"security_bits"`
+	ClientMaxAbs    float64 `json:"client_max_abs,omitempty"`
 }
 
 type KeyBundle struct {
