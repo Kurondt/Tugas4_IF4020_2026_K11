@@ -1,4 +1,4 @@
-# Tugas 4 IF4020 Kriptografi — CKKS Encrypted Online Store
+# Tugas 4 IF4020 Kriptografi (CKKS Encrypted Online Store)
 
 Implementasi sistem transaksi toko daring berbasis **Fully Homomorphic Encryption (FHE) CKKS** (Go + Lattigo) dengan dua proses terpisah. `client` menjalankan klien lokal beserta antarmuka web, sedangkan `server` menjalankan layanan toko di cloud.
 
@@ -35,7 +35,7 @@ Semua data biner (parameter, kunci, *ciphertext*) dipertukarkan sebagai **string
 - `EvalTransact(pub PublicArtifacts, balanceCTB64, qtyCTB64 string, price, discountRate, fixedCut float64) (TransactEvalResult, error)`
 - `EvalBatchSIMD(pub PublicArtifacts, qtyVecCTB64 string, items []BatchItem) (BatchEvalResult, error)` *(Bonus +7)*
 
-> `server` cukup memanggil `crypto.NewServerEvaluator()` dan `client` cukup memanggil `crypto.NewClientCrypto()`. Implementasi di balik keduanya saat ini memakai mock internal (`crypto/mock.go`). Saat implementasi Lattigo selesai, pengembang kripto cukup mengganti return value di `NewClientCrypto()` dan `NewServerEvaluator()` tanpa mengubah kode di `server/` maupun `client/`.
+Konstruktor `crypto.NewClientCrypto()` dan `crypto.NewServerEvaluator()` menggunakan Lattigo.
 
 ---
 
@@ -156,13 +156,31 @@ Mengembalikan daftar produk & aturan diskon dari `config/catalog.json` (beserta 
 
 ---
 
-## 4. Berkas Kunci Lokal (`client`)
+## 4. Penggunaan Klien dan Penyimpanan Kunci
 
-Ekspor/impor berkas lokal di sisi klien:
-- `params.bin` — parameter publik CKKS
-- `secret.key` — kunci rahasia (hanya lokal, dilarang dikirim ke server)
-- `public.key` — kunci publik
-- `relin.key` — kunci relinearization
+Jalankan `make run-client`, lalu buka [localhost:3000](http://localhost:3000). Klien memakai `SERVER_URL` untuk menghubungi layanan toko. Alamat bawaannya `http://localhost:8080`. Selama layanan toko masih mengembalikan HTTP 501, katalog tetap dapat dibuka dan antarmuka akan menampilkan pesan saat operasi akun atau transaksi belum tersedia.
+
+1. Buka **Accounts**, isi ID akun, lalu pilih profil CKKS. Profil bawaan adalah `profile_a`. Gunakan **Open wallet** untuk membuka kembali akun yang tersimpan.
+2. Buka **Wallet** untuk memeriksa saldo atau mengisi saldo dengan nominal dalam IDR.
+3. Pilih produk di **Shop**, isi kuantitas, lalu pilih diskon dan kirim pembelian. Buka **History** untuk memeriksa kembali tagihan dan detail pembelian.
+4. Gunakan **Batch Quotes** untuk menghitung beberapa tagihan tanpa membebankan saldo. Baris pertama memakai slot pertama dan baris berikutnya mengikuti urutan formulir. Slot yang tersisa diisi nol. Batasnya 4.096 baris untuk `profile_a` atau 8.192 baris untuk `profile_b`.
+
+Tampilan uang memakai dua angka desimal. Sebelum mengirim pengisian saldo atau pembelian, klien memeriksa magnitudo nilai dan perkiraan saldo akhir. Batasnya 500.000 untuk `profile_a` dan 5.000.000 untuk `profile_b`. Kumpulan penawaran juga memiliki batas total magnitudo slot. Saldo negatif tetap boleh selama berada dalam batas profil.
+
+Klien memulihkan ID riwayat jika hasil dekripsi berselisih paling banyak `0.01` dari bilangan bulat. Saat katalog tidak tersedia, riwayat tetap menampilkan ID numerik dan tagihan yang berhasil didekripsi.
+
+Klien Go menyimpan kunci di `ckks-store/accounts` dalam direktori konfigurasi pengguna, misalnya `~/.config/ckks-store/accounts` di Linux. Atur `CLIENT_DATA_DIR` untuk memilih direktori lain. Pada Docker Compose, data klien tersimpan di volume `client_data`. Jalankan `docker compose logs client` dan buka URL akses yang dicetak klien setelah setiap proses dimulai. Token dari URL memberi tab akses ke klien lokal.
+
+Tab peramban mengingat ID akun dan status permintaan yang perlu diperiksa. Periksa saldo atau riwayat sebelum mengulangi operasi yang hasilnya belum diketahui. Deduplikasi permintaan antartab atau antarperangkat memerlukan dukungan dari server.
+
+Tombol **Export** mengunduh arsip ZIP versi 1 yang berisi `manifest.json` dengan ID akun, profil, dan versi pustaka. Arsip itu juga memuat empat berkas biner Lattigo v6.2.0.
+
+- `params.bin` berisi parameter publik CKKS.
+- `secret.key` berisi kunci rahasia.
+- `public.key` berisi kunci publik.
+- `relin.key` berisi kunci relinearization.
+
+Simpan arsip di tempat yang hanya bisa Anda akses. Gunakan **Import backup** untuk memulihkan akun dari arsip. Klien memeriksa kesesuaian profil dan pasangan kunci sebelum menyimpan hasil impor.
 
 ---
 
@@ -174,13 +192,25 @@ Build klien memerlukan Node.js 22.18 atau lebih baru dalam seri 22, atau Node.js
 
 ```bash
 make compile       # Cek kompilasi seluruh package
-make test          # Jalankan unit, contract, dan crypto test (U01-U09 + SIMD + accuracy chains)
+make test          # Jalankan uji klien, uji kriptografi, dan uji akurasi
 make bench         # Jalankan benchmark performa (5 warmup + 30 run) & akurasi 2 profil -> benchmarks/
 make build         # Build aset Vite serta bin/server dan bin/client
 make run           # Jalankan server (:8080) & client (:3000) bersamaan
 make run-server    # Jalankan server saja (:8080)
 make run-client    # Jalankan client saja (:3000)
 ```
+
+Uji klien memakai layanan HTTP khusus pengujian yang menjalankan CKKS dengan Lattigo. Uji ini memeriksa operasi toko, dua profil, pemulihan kunci, dan data yang dikirim klien. Jalankan perintah berikut dari direktori utama repositori untuk mengulang uji peramban di tampilan desktop dan ponsel.
+
+```bash
+npm --prefix client/frontend run build
+npm --prefix client/frontend exec -- playwright install chromium
+npm --prefix client/frontend run test:e2e
+```
+
+Setelah layanan toko tersedia, jalankan `make run` dan ulangi langkah penggunaan klien di atas melalui `http://localhost:3000`. Gunakan dua ID akun berbeda untuk memeriksa bahwa saldo dan riwayat masing-masing akun tetap terpisah setelah proses klien dijalankan ulang.
+
+Gambar pada laman **About** dibuat oleh [Yue Ma](https://unsplash.com/photos/abstract-pastel-ribbons-flowing-on-a-soft-gradient-background-XCwh6mdPGB4) dan digunakan sesuai [lisensi Unsplash](https://unsplash.com/license).
 
 ---
 
