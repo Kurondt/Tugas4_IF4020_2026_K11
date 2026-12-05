@@ -17,13 +17,17 @@ services:
       context: .
       dockerfile: client/Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - CLIENT_PORT=3000
       - SERVER_URL=http://server:8080
+      - CLIENT_DATA_DIR=/data/client/accounts
+    volumes:
+      - client_data:/data/client
     depends_on:
       - server
 
 volumes:
   # Keep the existing Compose volume so upgrades reuse the stored data.
   backend_data:
+  client_data:

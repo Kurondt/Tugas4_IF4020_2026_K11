@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM golang:1.24-alpine AS builder
 WORKDIR /app
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 COPY config ./config
 COPY crypto ./crypto
@@ -20,6 +20,7 @@ COPY --from=builder /out/client /usr/local/bin/client
 COPY --from=frontend /app/dist /app/client/frontend/dist
 COPY --from=builder /app/config /app/config
 ENV CLIENT_PORT=3000
+ENV CLIENT_HOST=0.0.0.0
 ENV SERVER_URL=http://server:8080
 EXPOSE 3000
 CMD ["/usr/local/bin/client"]
