@@ -1,73 +1,25 @@
-# frontend
+# CKKS Store frontend
 
-This template should help get you started developing with Vue 3 in Vite.
+The Vue interface uses the local Go client's `/local` API. The Go client serves the compiled site and performs CKKS encryption and decryption on the user's device.
 
-## Recommended IDE Setup
+## Development
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
-
-## Recommended Browser Setup
-
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
-
-## Type Support for `.vue` Imports in TS
-
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+From the repository root, start the Go client with `go run ./client`. Set `SERVER_URL` if the store server uses an address other than `http://localhost:8080`. In another terminal, start Vite.
 
 ```sh
-npm install
+npm --prefix client/frontend ci
+npm --prefix client/frontend run dev -- --host 127.0.0.1
 ```
 
-### Compile and Hot-Reload for Development
+Open `http://127.0.0.1:5173`. Vite proxies `/local` to `http://127.0.0.1:3000`. Set `CKKS_CLIENT_URL` before starting Vite if the Go client uses a different port.
+
+## Tests
 
 ```sh
-npm run dev
+npm --prefix client/frontend run test:unit -- --run
+npm --prefix client/frontend run build
+npm --prefix client/frontend exec -- playwright install chromium
+npm --prefix client/frontend run test:e2e
 ```
 
-### Type-Check, Compile and Minify for Production
-
-```sh
-npm run build
-```
-
-### Run Unit Tests with [Vitest](https://vitest.dev/)
-
-```sh
-npm run test:unit
-```
-
-### Run End-to-End Tests with [Playwright](https://playwright.dev)
-
-```sh
-# Install browsers for the first run
-npx playwright install
-
-# When testing on CI, must build the project first
-npm run build
-
-# Runs the end-to-end tests
-npm run test:e2e
-# Runs the tests only on Chromium
-npm run test:e2e -- --project=chromium
-# Runs the tests of a specific file
-npm run test:e2e -- tests/example.spec.ts
-# Runs the tests in debug mode
-npm run test:e2e -- --debug
-```
-
-### Lint with [ESLint](https://eslint.org/)
-
-```sh
-npm run lint
-```
+Playwright starts the Go client with an isolated, test-only store using real Lattigo CKKS. To run one browser configuration, pass `-- --project=desktop` or `-- --project=mobile` to `test:e2e`. See the [project README](../../README.md) for account backups and the store API contract.
