@@ -43,8 +43,16 @@ Konstruktor `crypto.NewClientCrypto()` dan `crypto.NewServerEvaluator()` menggun
 
 Status kode konsisten:
 - `200 OK` / `201 Created`: Berhasil.
-- `400 Bad Request`: JSON/tipe data salah, Base64 rusak, deserialisasi gagal, atau konteks tidak cocok (tanpa mengubah DB).
-- `404 Not Found`: `user_id`, `product_id`, atau `discount_code` tidak ditemukan / akun belum aktif.
+- `400 Bad Request`: JSON/tipe data salah, field wajib kosong, field tidak dikenal (mis. `secret_key_b64` atau nominal plaintext), Base64 rusak, deserialisasi gagal, atau error validasi/evaluasi dari `ServerEvaluator` (tanpa mengubah DB).
+- `404 Not Found`: Akun belum diaktifkan (`user_id` tidak ditemukan pada `GET /balance/{user_id}`, `POST /topup`, `POST /transact`, `GET /transactions/{user_id}`, `POST /batch-quote`), atau `product_id` / `discount_code` tidak ditemukan di `config/catalog.json` *(U10)*. Kode diskon kosong (`""`) atau `"NONE"` dipetakan ke tanpa diskon (`d = 0, k = 0`).
+- `409 Conflict`: `user_id` sudah aktif saat `POST /activate` dipanggil ulang (saldo & kunci lama tetap utuh).
+- `413 Payload Too Large`: Ukuran body permintaan melebihi batas `128 MiB` (`http.MaxBytesReader`).
+
+Keamanan & hardening HTTP (`server`):
+- Batas body `128 MiB` per request untuk menampung `relin.key` + `public.key` Lattigo berukuran puluhan MB pada `POST /activate`.
+- Timeout HTTP: `ReadHeaderTimeout=10s`, `ReadTimeout=60s`, `WriteTimeout=120s`, `IdleTimeout=120s`, dengan *graceful shutdown* pada `SIGINT`/`SIGTERM` untuk men-checkpoint SQLite WAL (`PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;`).
+- Header `X-Eval-Time-Ns` disertakan pada respons `POST /topup`, `POST /transact`, dan `POST /batch-quote` untuk pengukuran waktu evaluasi server terisolasi (tanpa jaringan/DB).
+- **Zero plaintext leak**: Server tidak pernah menerima/menyimpan `secret_key` dan tidak mencatat maupun menyimpan nilai sensitif plaintext (saldo, nominal topup, kuantitas, tagihan, maupun metadata transaksi terbuka) di log server atau tabel SQLite (`accounts`, `transactions`).
 
 ### 3.1 `POST /activate`
 **Request:**
@@ -135,6 +143,11 @@ Rumus evaluasi 2 tingkat perkalian (`ct × ct` + relin + rescale):
 Mengembalikan daftar produk & aturan diskon dari `config/catalog.json` (beserta pemetaan `id` ↔ `num_id`).
 
 ### 3.7 `POST /batch-quote` *(Bonus SIMD +7)*
+Menghitung beberapa tagihan secara paralel dalam satu *ciphertext* vektor menggunakan slot CKKS tanpa mengubah saldo maupun riwayat transaksi.
+- **Jumlah elemen & kapasitas slot**: `1` hingga kapasitas slot akun (`profile_a` $N=2^{13}$ mendukung hingga `4096` slot, `profile_b` $N=2^{14}$ mendukung hingga `8192` slot; batas atas server default `8192` dan dapat dikonfigurasi via `MAX_BATCH_SLOTS`, sedangkan kapasitas per akun ditegakkan oleh `ServerEvaluator.EvalBatchSIMD`). Batch kosong (`items: []`) atau melebihi kapasitas slot mengembalikan `400 Bad Request`.
+- **Urutan slot & aturan padding**: Slot ke-`i` pada `quantities_ct_b64` berkorespondensi 1-ke-1 dengan `items[i]` dan menghasilkan tagihan pada slot ke-`i` di `bills_ct_b64`. Slot sisa (`i >= len(items)`) dipadding `0.0` dan klien cukup membaca `count` slot pertama setelah dekripsi.
+- **Validasi**: Akun belum aktif atau `product_id`/`discount_code` tidak ditemukan mengembalikan `404 Not Found`; kode diskon `""` atau `"NONE"` dipetakan ke `(d = 0, k = 0)`.
+
 **Request:**
 ```json
 {
