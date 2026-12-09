@@ -11,10 +11,10 @@ FROM alpine:3.21
 WORKDIR /app
 COPY --from=builder /out/server /app/server
 COPY --from=builder /app/config /app/config
-COPY --from=builder /app/server/schema.sql /app/server/schema.sql
+COPY --from=builder /app/server/schema.sql /app/schema.sql
 ENV SERVER_PORT=8080
 ENV CATALOG_PATH=/app/config/catalog.json
-ENV SCHEMA_PATH=/app/server/schema.sql
+ENV SCHEMA_PATH=/app/schema.sql
 ENV DB_PATH=/data/store.db
 EXPOSE 8080
 CMD ["/app/server"]
