@@ -1,248 +1,378 @@
-# Tugas 4 IF4020 Kriptografi (CKKS Encrypted Online Store)
+# Tugas 4 IF4020 Kriptografi : CKKS Encrypted Online Store
+> Sistem transaksi toko daring berbasis Fully Homomorphic Encryption (FHE) skema Cheon–Kim–Kim–Song (CKKS) dengan pemisahan ketat antara klien lokal dan server komputasi.
 
-Implementasi sistem transaksi toko daring berbasis **Fully Homomorphic Encryption (FHE) CKKS** (Go + Lattigo) dengan dua proses terpisah. `client` menjalankan klien lokal beserta antarmuka web, sedangkan `server` menjalankan layanan toko di cloud.
+<br>
+
+<div align="center">
+  <h3 align="center">Tech Stack</h3>
+
+  <p align="center">
+
+[![Go][Go-badge]][Go-url]
+[![Lattigo][Lattigo-badge]][Lattigo-url]
+[![SQLite][SQLite-badge]][SQLite-url]
+[![Vue.js][Vue-badge]][Vue-url]
+[![TypeScript][TS-badge]][TS-url]
+[![Vite][Vite-badge]][Vite-url]
+[![Docker][Docker-badge]][Docker-url]
+
+  </p>
+</div>
 
 ---
 
-## 1. Struktur Folder & Pembagian Tugas
+### Daftar Isi <a name="daftar-isi"></a>
 
-```
-├── crypto/      # [Orang 1] Interface CKKS, implementasi Lattigo, mock, contract test, benchmark
-├── server/      # [Orang 2] Store REST API (:8080), validasi, persistent storage (SQLite)
-├── client/      # [Orang 3] Local Go Client Service (:3000), key export/import, Web GUI (client/frontend/)
-├── config/      # Konfigurasi 2 profil CKKS (ckks_profiles.json) & katalog/diskon (catalog.json)
-├── Makefile     # Workflow compile, build, test, run
+- [Kontributor](#kontributor)
+- [1. Nama dan Deskripsi Program](#nama-dan-deskripsi-program)
+- [2. Teknologi yang Digunakan (Tech Stack)](#teknologi-yang-digunakan)
+- [3. Dependensi](#dependensi)
+- [4. Tata Cara Penggunaan GUI](#tata-cara-penggunaan-gui)
+- [5. Kontrak REST API](#kontrak-rest-api)
+- [6. Cara Mengulang Pengujian](#cara-mengulang-pengujian)
+- [Atribusi](#atribusi)
+
+---
+
+### Kontributor <a name="kontributor"></a>
+
+<div align="center" id="contributor">
+  <strong>
+    <h3>Kelompok 11 — IF4020 Kriptografi</h3>
+    <table align="center">
+      <tr align="center">
+        <td><b>NIM</b></td>
+        <td><b>Nama</b></td>
+        <td><b>Peran</b></td>
+        <td><b>GitHub</b></td>
+      </tr>
+      <tr align="center">
+        <td>13523011</td>
+        <td>Mochammad Ra'if Alkautsar</td>
+        <td>Local Go Client (:3000), Key Backup, Web GUI (Vue)</td>
+        <td align="center">
+          <a href="https://github.com/mraifalkautsar">
+            <img src="https://github.com/mraifalkautsar.png?size=96" width="48px;" alt="mraifalkautsar"/><br/>
+            <sub><b>@mraifalkautsar</b></sub>
+          </a>
+        </td>
+      </tr>
+      <tr align="center">
+        <td>13523028</td>
+        <td>Muhammad Aditya Rahmadeni</td>
+        <td>Backend Store REST API (:8080), SQLite WAL, SIMD Endpoint</td>
+        <td align="center">
+          <a href="https://github.com/Kurondt">
+            <img src="https://github.com/Kurondt.png?size=96" width="48px;" alt="Kurondt"/><br/>
+            <sub><b>@Kurondt</b></sub>
+          </a>
+        </td>
+      </tr>
+      <tr align="center">
+        <td>13523085</td>
+        <td>Muhammad Jibril Ibrahim</td>
+        <td>Modul Kriptografi CKKS (Lattigo v6), Profil Parameter, Benchmark</td>
+        <td align="center">
+          <a href="https://github.com/BoredAngel">
+            <img src="https://github.com/BoredAngel.png?size=96" width="48px;" alt="BoredAngel"/><br/>
+            <sub><b>@BoredAngel</b></sub>
+          </a>
+        </td>
+      </tr>
+    </table>
+  </strong>
+</div>
+
+<br>
+
+---
+
+### 1. Nama dan Deskripsi Program <a name="nama-dan-deskripsi-program"></a>
+
+**CKKS Encrypted Online Store** adalah implementasi Tugas 4 mata kuliah **IF4020 Kriptografi** di [Institut Teknologi Bandung](https://itb.ac.id) berupa sistem transaksi toko daring berbasis **leveled CKKS** (*Cheon–Kim–Kim–Song*).
+
+Aplikasi dipisahkan menjadi dua proses independen untuk menegakkan batas kepercayaan (*trust boundary*):
+
+- **`client` (`:3000`)** — berjalan lokal di perangkat pengguna. Bertanggung jawab membangkitkan pasangan kunci, menyimpan dan mencadangkan `secret.key`, mengenkripsi masukan, mendekripsi saldo/tagihan/riwayat, serta menyajikan antarmuka web.
+- **`server` (`:8080`)** — layanan toko daring (*honest-but-curious*). Hanya menerima parameter publik, kunci publik, *relinearization key*, dan *ciphertext* berkode Base64 standar. Server mengevaluasi penambahan saldo, perhitungan tagihan dengan diskon katalog, dan fitur bonus *SIMD batching* langsung di atas *ciphertext* lalu menyimpannya ke SQLite tanpa pernah memegang `secret_key` ataupun mencatat nilai sensitif dalam bentuk *plaintext*.
+
+#### Struktur Direktori
+
+```text
+├── crypto/       # Kontrak ClientCrypto & ServerEvaluator, implementasi Lattigo v6, profil, uji batas keamanan
+├── server/       # Layanan Store REST API (:8080), validasi & hardening HTTP, SQLite WAL, SIMD batching
+├── client/       # Local Go Client Service (:3000), ekspor/impor arsip kunci ZIP, Web GUI (client/frontend/)
+├── cmd/bench/    # Suite benchmark performa (warmup + 30 run), akurasi 5 rangkaian, E2E HTTP, dan SIMD
+├── benchmarks/   # Hasil raw data benchmark (CSV, JSON, dan ringkasan Markdown)
+├── config/       # Konfigurasi profil CKKS (ckks_profiles.json) dan katalog/diskon (catalog.json)
+├── docs/laporan/ # Sumber LaTeX laporan Tugas 4 beserta diagram dan tangkapan layar
+├── Makefile      # Otomasi compile, test, bench, build, run, dan Docker
 └── docker-compose.yml
 ```
 
----
+#### Profil Parameter CKKS (`config/ckks_profiles.json`)
 
-## 2. Kontrak Interface Kripto (`crypto/`)
-
-Semua data biner (parameter, kunci, *ciphertext*) dipertukarkan sebagai **string Base64 standar** di batas *interface*. `ServerEvaluator` tidak pernah menerima `SecretKey` dan tidak memiliki fungsi dekripsi.
-
-### `ClientCrypto` (`crypto/client_interface.go`)
-- `GenerateKeys(profile ProfileConfig) (KeyBundle, error)`
-- `EncryptScalar(paramsB64, publicB64 string, value float64) (string, error)`
-- `EncryptVector(paramsB64, publicB64 string, values []float64) (string, error)`
-- `DecryptScalar(paramsB64, secretB64, ctB64 string) (float64, error)`
-- `DecryptVector(paramsB64, secretB64, ctB64 string, length int) ([]float64, error)`
-
-### `ServerEvaluator` (`crypto/server_interface.go`)
-- `ValidateArtifacts(pub PublicArtifacts) error`
-- `ValidateCiphertext(paramsB64, ctB64 string) error`
-- `EvalTopup(pub PublicArtifacts, balanceCTB64, topupCTB64 string) (TopupEvalResult, error)`
-- `EvalTransact(pub PublicArtifacts, balanceCTB64, qtyCTB64 string, price, discountRate, fixedCut float64) (TransactEvalResult, error)`
-- `EvalBatchSIMD(pub PublicArtifacts, qtyVecCTB64 string, items []BatchItem) (BatchEvalResult, error)` *(Bonus +7)*
-
-Konstruktor `crypto.NewClientCrypto()` dan `crypto.NewServerEvaluator()` menggunakan Lattigo.
+| Parameter | `profile_a` *(default)* | `profile_b` |
+| --- | --- | --- |
+| Derajat polinomial ($N$) | $2^{13} = 8.192$ (`log_n = 13`) | $2^{14} = 16.384$ (`log_n = 14`) |
+| Kapasitas slot SIMD ($N/2$) | 4.096 slot | 8.192 slot |
+| Rantai modulus (`log_q`) | `[55, 40, 40]` | `[60, 45, 45, 45]` |
+| Modulus bantu (`log_p`) | `[55]` | `[60]` |
+| Faktor skala ($\Delta$) | $2^{40}$ | $2^{45}$ |
+| Kedalaman perkalian | 2 | 3 |
+| Keamanan RLWE | 128-bit ($\log_2(QP) = 190 \le 218$) | 128-bit ($\log_2(QP) = 255 \le 438$) |
+| Batas magnitudo klien | `500.000` | `5.000.000` |
 
 ---
 
-## 3. Kontrak REST API `server` (`:8080`)
+### 2. Teknologi yang Digunakan (Tech Stack) <a name="teknologi-yang-digunakan"></a>
 
-Status kode konsisten:
-- `200 OK` / `201 Created`: Berhasil.
-- `400 Bad Request`: JSON/tipe data salah, field wajib kosong, field tidak dikenal (mis. `secret_key_b64` atau nominal plaintext), Base64 rusak, deserialisasi gagal, atau error validasi/evaluasi dari `ServerEvaluator` (tanpa mengubah DB).
-- `404 Not Found`: Akun belum diaktifkan (`user_id` tidak ditemukan pada `GET /balance/{user_id}`, `POST /topup`, `POST /transact`, `GET /transactions/{user_id}`, `POST /batch-quote`), atau `product_id` / `discount_code` tidak ditemukan di `config/catalog.json` *(U10)*. Kode diskon kosong (`""`) atau `"NONE"` dipetakan ke tanpa diskon (`d = 0, k = 0`).
-- `409 Conflict`: `user_id` sudah aktif saat `POST /activate` dipanggil ulang (saldo & kunci lama tetap utuh).
-- `413 Payload Too Large`: Ukuran body permintaan melebihi batas `128 MiB` (`http.MaxBytesReader`).
-
-Keamanan & hardening HTTP (`server`):
-- Batas body `128 MiB` per request untuk menampung `relin.key` + `public.key` Lattigo berukuran puluhan MB pada `POST /activate`.
-- Timeout HTTP: `ReadHeaderTimeout=10s`, `ReadTimeout=60s`, `WriteTimeout=120s`, `IdleTimeout=120s`, dengan *graceful shutdown* pada `SIGINT`/`SIGTERM` untuk men-checkpoint SQLite WAL (`PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;`).
-- Header `X-Eval-Time-Ns` disertakan pada respons `POST /topup`, `POST /transact`, dan `POST /batch-quote` untuk pengukuran waktu evaluasi server terisolasi (tanpa jaringan/DB).
-- **Zero plaintext leak**: Server tidak pernah menerima/menyimpan `secret_key` dan tidak mencatat maupun menyimpan nilai sensitif plaintext (saldo, nominal topup, kuantitas, tagihan, maupun metadata transaksi terbuka) di log server atau tabel SQLite (`accounts`, `transactions`).
-
-### 3.1 `POST /activate`
-**Request:**
-```json
-{
-	"user_id": "alice",
-	"params_b64": "<base64>",
-	"public_key_b64": "<base64>",
-	"relin_key_b64": "<base64>",
-	"initial_balance_ct_b64": "<base64>"
-}
-```
-**Response (`201 Created`):**
-```json
-{
-	"status": "activated",
-	"user_id": "alice",
-	"balance_ct_b64": "<base64>"
-}
-```
-
-### 3.2 `GET /balance/{user_id}`
-**Response (`200 OK`):**
-```json
-{
-	"user_id": "alice",
-	"balance_ct_b64": "<base64>"
-}
-```
-
-### 3.3 `POST /topup`
-**Request:**
-```json
-{
-	"user_id": "alice",
-	"amount_ct_b64": "<base64>"
-}
-```
-**Response (`200 OK`):**
-```json
-{
-	"user_id": "alice",
-	"balance_ct_b64": "<base64>"
-}
-```
-
-### 3.4 `POST /transact`
-Rumus evaluasi 2 tingkat perkalian (`ct × ct` + relin + rescale):
-`t = (p × q × (1 - d)) - k`, lalu `balance' = balance - t` (disimpan atomik bersama riwayat).
-
-**Request:**
-```json
-{
-	"user_id": "alice",
-	"product_id": "PRD-001",
-	"discount_code": "COMBO10",
-	"quantity_ct_b64": "<base64>",
-	"metadata_ct_b64": "<base64>"
-}
-```
-*Catatan `metadata_ct_b64`: vektor numerik `[product_num_id, quantity, discount_num_id]` sesuai `config/catalog.json`.*
-
-**Response (`200 OK`):**
-```json
-{
-	"transaction_id": "tx-001",
-	"bill_ct_b64": "<base64>",
-	"balance_ct_b64": "<base64>"
-}
-```
-
-### 3.5 `GET /transactions/{user_id}`
-**Response (`200 OK`):**
-```json
-{
-	"user_id": "alice",
-	"transactions": [
-		{
-			"transaction_id": "tx-001",
-			"metadata_ct_b64": "<base64>",
-			"bill_ct_b64": "<base64>"
-		}
-	]
-}
-```
-
-### 3.6 `GET /catalog`
-Mengembalikan daftar produk & aturan diskon dari `config/catalog.json` (beserta pemetaan `id` ↔ `num_id`).
-
-### 3.7 `POST /batch-quote` *(Bonus SIMD +7)*
-Menghitung beberapa tagihan secara paralel dalam satu *ciphertext* vektor menggunakan slot CKKS tanpa mengubah saldo maupun riwayat transaksi.
-- **Jumlah elemen & kapasitas slot**: `1` hingga kapasitas slot akun (`profile_a` $N=2^{13}$ mendukung hingga `4096` slot, `profile_b` $N=2^{14}$ mendukung hingga `8192` slot; batas atas server default `8192` dan dapat dikonfigurasi via `MAX_BATCH_SLOTS`, sedangkan kapasitas per akun ditegakkan oleh `ServerEvaluator.EvalBatchSIMD`). Batch kosong (`items: []`) atau melebihi kapasitas slot mengembalikan `400 Bad Request`.
-- **Urutan slot & aturan padding**: Slot ke-`i` pada `quantities_ct_b64` berkorespondensi 1-ke-1 dengan `items[i]` dan menghasilkan tagihan pada slot ke-`i` di `bills_ct_b64`. Slot sisa (`i >= len(items)`) dipadding `0.0` dan klien cukup membaca `count` slot pertama setelah dekripsi.
-- **Validasi**: Akun belum aktif atau `product_id`/`discount_code` tidak ditemukan mengembalikan `404 Not Found`; kode diskon `""` atau `"NONE"` dipetakan ke `(d = 0, k = 0)`.
-
-**Request:**
-```json
-{
-	"user_id": "alice",
-	"items": [
-		{ "product_id": "PRD-001", "discount_code": "COMBO10" },
-		{ "product_id": "PRD-002", "discount_code": "NONE" }
-	],
-	"quantities_ct_b64": "<base64>"
-}
-```
-**Response (`200 OK`):**
-```json
-{
-	"count": 2,
-	"bills_ct_b64": "<base64>"
-}
-```
+| Komponen | Teknologi | Peran |
+| --- | --- | --- |
+| Bahasa Backend, Client, & Kripto | **Go (`1.24+`)** | Layanan HTTP `net/http`, konkurensi *goroutine*, dan kompilasi biner statis (`CGO_ENABLED=0`) |
+| Pustaka FHE CKKS | **Lattigo v6 (`v6.2.0`)** | Implementasi RNS-CKKS dengan optimasi NTT dan pemeriksaan keamanan parameter bawaan |
+| Basis Data Persisten | **SQLite (`modernc.org/sqlite`)** | Penyimpanan persisten akun & riwayat *ciphertext* (mode WAL, `foreign_keys=ON`, tanpa CGO) |
+| Antarmuka Web (GUI) | **Vue 3 + TypeScript + Pinia + Vue Router + Vite** | Antarmuka pengguna responsif untuk manajemen akun, dompet, katalog belanja, riwayat, dan *batch quote* |
+| Pengujian Frontend | **Vitest & Playwright** | Pengujian unit komponen Vue dan pengujian *end-to-end* peramban desktop/ponsel |
+| Kontainerisasi | **Docker & Docker Compose** | Pembangunan multi-tahap (`alpine:3.21`) dan volume persisten (`backend_data`, `client_data`) |
 
 ---
 
-## 4. Penggunaan Klien dan Penyimpanan Kunci
+### 3. Dependensi <a name="dependensi"></a>
 
-Jalankan `make run-client`, lalu buka [localhost:3000](http://localhost:3000). Klien memakai `SERVER_URL` untuk menghubungi layanan toko. Alamat bawaannya `http://localhost:8080`. Selama layanan toko masih mengembalikan HTTP 501, katalog tetap dapat dibuka dan antarmuka akan menampilkan pesan saat operasi akun atau transaksi belum tersedia.
+#### Prasyarat Lingkungan
+- **Go**: versi `1.24.0` atau lebih baru
+- **Node.js & npm**: versi `^22.18.0` atau `>=24.12.0` (untuk membangun dan menguji Web GUI)
+- **Docker & Docker Compose** *(opsional)*: untuk menjalankan kedua proses secara terkontainerisasi
 
-1. Buka **Accounts**, isi ID akun, lalu pilih profil CKKS. Profil bawaan adalah `profile_a`. Gunakan **Open wallet** untuk membuka kembali akun yang tersimpan.
-2. Buka **Wallet** untuk memeriksa saldo atau mengisi saldo dengan nominal dalam IDR.
-3. Pilih produk di **Shop**, isi kuantitas, lalu pilih diskon dan kirim pembelian. Buka **History** untuk memeriksa kembali tagihan dan detail pembelian.
-4. Gunakan **Batch Quotes** untuk menghitung beberapa tagihan tanpa membebankan saldo. Baris pertama memakai slot pertama dan baris berikutnya mengikuti urutan formulir. Slot yang tersisa diisi nol. Batasnya 4.096 baris untuk `profile_a` atau 8.192 baris untuk `profile_b`.
+#### Dependensi Go (`go.mod`)
+- [`github.com/tuneinsight/lattigo/v6`](https://pkg.go.dev/github.com/tuneinsight/lattigo/v6) `v6.2.0` — skema FHE CKKS dan serialisasi artefak biner
+- [`modernc.org/sqlite`](https://pkg.go.dev/modernc.org/sqlite) `v1.38.2` — driver SQLite Go murni
 
-Tampilan uang memakai dua angka desimal. Sebelum mengirim pengisian saldo atau pembelian, klien memeriksa magnitudo nilai dan perkiraan saldo akhir. Batasnya 500.000 untuk `profile_a` dan 5.000.000 untuk `profile_b`. Kumpulan penawaran juga memiliki batas total magnitudo slot. Saldo negatif tetap boleh selama berada dalam batas profil.
-
-Klien memulihkan ID riwayat jika hasil dekripsi berselisih paling banyak `0.01` dari bilangan bulat. Saat katalog tidak tersedia, riwayat tetap menampilkan ID numerik dan tagihan yang berhasil didekripsi.
-
-Klien Go menyimpan kunci di `ckks-store/accounts` dalam direktori konfigurasi pengguna, misalnya `~/.config/ckks-store/accounts` di Linux. Atur `CLIENT_DATA_DIR` untuk memilih direktori lain. Pada Docker Compose, data klien tersimpan di volume `client_data`. Jalankan `docker compose logs client` dan buka URL akses yang dicetak klien setelah setiap proses dimulai. Token dari URL memberi tab akses ke klien lokal.
-
-Tab peramban mengingat ID akun dan status permintaan yang perlu diperiksa. Periksa saldo atau riwayat sebelum mengulangi operasi yang hasilnya belum diketahui. Deduplikasi permintaan antartab atau antarperangkat memerlukan dukungan dari server.
-
-Tombol **Export** mengunduh arsip ZIP versi 1 yang berisi `manifest.json` dengan ID akun, profil, dan versi pustaka. Arsip itu juga memuat empat berkas biner Lattigo v6.2.0.
-
-- `params.bin` berisi parameter publik CKKS.
-- `secret.key` berisi kunci rahasia.
-- `public.key` berisi kunci publik.
-- `relin.key` berisi kunci relinearization.
-
-Simpan arsip di tempat yang hanya bisa Anda akses. Gunakan **Import backup** untuk memulihkan akun dari arsip. Klien memeriksa kesesuaian profil dan pasangan kunci sebelum menyimpan hasil impor.
+#### Dependensi Frontend (`client/frontend/package.json`)
+- **Runtime**: `vue` (`^3.5.42`), `pinia` (`^4.0.3`), `vue-router` (`^5.3.1`)
+- **Build & Tooling**: `vite` (`^8.2.2`), `typescript` (`~6.0.0`), `vue-tsc` (`^3.3.11`), `eslint` (`^10.10.0`), `oxlint` (`~1.82.0`), `prettier` (`3.9.6`)
+- **Pengujian**: `vitest` (`^4.1.11`), `@vue/test-utils` (`^2.5.0`), `@playwright/test` (`^1.63.0`)
 
 ---
 
-## 5. Build, Compile, Test & Run
+### 4. Tata Cara Penggunaan GUI <a name="tata-cara-penggunaan-gui"></a>
 
-### Lokal (via `Makefile`)
-
-Build klien memerlukan Node.js 22.18 atau lebih baru dalam seri 22, atau Node.js 24.12 ke atas. `make run-client` membangun aplikasi Vite dan menyajikannya di `http://localhost:3000`.
-
+#### Menjalankan Aplikasi secara Lokal
 ```bash
-make compile       # Cek kompilasi seluruh package
-make test          # Jalankan uji klien, uji kriptografi, dan uji akurasi
-make bench         # Jalankan benchmark performa (5 warmup + 30 run) & akurasi 2 profil -> benchmarks/
-make build         # Build aset Vite serta bin/server dan bin/client
-make run           # Jalankan server (:8080) & client (:3000) bersamaan
-make run-server    # Jalankan server saja (:8080)
-make run-client    # Jalankan client saja (:3000)
+make run          # Menjalankan server (:8080) dan client (:3000) bersamaan
+```
+Atau jalankan masing-masing proses di terminal terpisah:
+```bash
+make run-server   # Backend Store REST API di http://localhost:8080
+make run-client   # Build aset Vite dan jalankan client di http://localhost:3000
 ```
 
-Uji klien memakai layanan HTTP khusus pengujian yang menjalankan CKKS dengan Lattigo. Uji ini memeriksa operasi toko, dua profil, pemulihan kunci, dan data yang dikirim klien. Jalankan perintah berikut dari direktori utama repositori untuk mengulang uji peramban di tampilan desktop dan ponsel.
+#### Menjalankan via Docker Compose
+```bash
+make docker-up    # Build dan jalankan container server (:8080) & client (:3000)
+docker compose logs client   # Lihat URL akses bertoken untuk membuka GUI lokal
+make docker-down  # Hentikan container (data tetap tersimpan di volume)
+```
 
+#### Alur Penggunaan pada Peramban (`http://localhost:3000`)
+1. **Accounts** — Masukkan ID akun dan pilih profil CKKS (`profile_a` bawaan atau `profile_b`), lalu klik aktivasi. Gunakan **Open wallet** untuk membuka kembali akun yang sudah tersimpan di perangkat.
+2. **Wallet** — Periksa saldo hasil dekripsi beserta cuplikan *ciphertext* Base64, lalu isi saldo (*top-up*) dalam nominal IDR (bulat maupun desimal).
+3. **Shop** — Pilih produk dari katalog, masukkan kuantitas, pilih kode diskon (`NONE`, `DISC10`, `CUT500`, `COMBO10`), lalu kirim pembelian. Tagihan dan saldo baru langsung didekripsi dan ditampilkan dengan dua angka desimal.
+4. **History** — Tampilkan seluruh riwayat pembelian akun. Klien mendekripsi tagihan dan vektor metadata `[product_num_id, quantity, discount_num_id]` lalu memulihkan ID produk dan diskon jika selisih dekripsi tidak melebihi `0,01` dari bilangan bulat.
+5. **Batch Quotes *(Bonus SIMD)*** — Hitung beberapa penawaran tagihan sekaligus dalam satu *ciphertext* vektor tanpa mengubah saldo maupun riwayat. Baris pertama menempati slot ke-0 dan seterusnya, dengan sisa slot diisi nol (*zero padding*), hingga 4.096 baris (`profile_a`) atau 8.192 baris (`profile_b`).
+
+#### Penyimpanan, Ekspor, dan Impor Kunci
+- Klien menyimpan kunci akun di `ckks-store/accounts` pada direktori konfigurasi pengguna (mis. `~/.config/ckks-store/accounts` di Linux), atau sesuai variabel `CLIENT_DATA_DIR`, atau volume `client_data` pada Docker.
+- Sebelum mengirim *top-up* atau pembelian, klien memeriksa batas magnitudo nilai (`500.000` untuk `profile_a`, `5.000.000` untuk `profile_b`). Saldo negatif tetap diperbolehkan selama masih berada dalam batas profil.
+- Tombol **Export** mengunduh arsip ZIP versi 1 berisi `manifest.json` dan empat berkas biner Lattigo v6.2.0 (`params.bin`, `secret.key`, `public.key`, `relin.key`). Simpan berkas ini di tempat aman.
+- Tombol **Import backup** memulihkan akun dari arsip ZIP setelah memverifikasi kecocokan profil, artefak publik, serta uji enkripsi–evaluasi–dekripsi lokal (`crypto.ValidateKeyBundle`).
+
+---
+
+### 5. Kontrak REST API <a name="kontrak-rest-api"></a>
+
+Layanan `server` berjalan pada `:8080` dan mempertukarkan seluruh artefak biner dalam **string Base64 standar (RFC 4648)**.
+
+#### Kode Status & Hardening HTTP
+- `200 OK` / `201 Created`: Permintaan berhasil.
+- `400 Bad Request`: JSON/tipe data salah, *field* wajib kosong, *field* asing (mis. `secret_key_b64` atau nominal *plaintext*), *trailing JSON*, Base64 rusak, atau validasi/evaluasi `ServerEvaluator` gagal (tanpa mengubah basis data).
+- `404 Not Found`: Akun belum aktif (`user_id` tidak ditemukan) atau `product_id`/`discount_code` tidak terdaftar di `config/catalog.json`. Kode diskon `""` atau `"NONE"` dipetakan ke tanpa diskon (`d = 0, k = 0`).
+- `409 Conflict`: `user_id` sudah aktif saat `POST /activate` dipanggil ulang (saldo dan kunci lama tetap utuh).
+- `413 Payload Too Large`: Ukuran *body* melebihi batas `128 MiB` (`http.MaxBytesReader`).
+- **Header & Keandalan**: Header `X-Eval-Time-Ns` disertakan pada respons `POST /topup`, `POST /transact`, dan `POST /batch-quote` untuk waktu evaluasi server murni; timeout HTTP (`ReadHeaderTimeout=10s`, `ReadTimeout=60s`, `WriteTimeout=120s`, `IdleTimeout=120s`), *graceful shutdown* 15 detik (`SIGINT`/`SIGTERM`), SQLite WAL + `foreign_keys=ON`, transaksi atomik `CommitTransaction`, *striped mutex* 64 stripe per akun, serta jaminan **zero plaintext leak** di basis data dan log server.
+
+#### Ringkasan Endpoint
+
+| Metode & Endpoint | Fungsi | Status Sukses |
+| --- | --- | --- |
+| `GET /health` | Pemeriksaan status layanan | `200 OK` |
+| `GET /catalog` | Daftar produk dan aturan diskon (`id` ↔ `num_id`) | `200 OK` |
+| `POST /activate` | Aktivasi akun dengan artefak publik dan saldo awal terenkripsi | `201 Created` |
+| `GET /balance/{user_id}` | Mengambil *ciphertext* saldo terkini | `200 OK` |
+| `POST /topup` | Menambah saldo secara homomorfik | `200 OK` |
+| `POST /transact` | Evaluasi tagihan $t = (p \cdot q \cdot (1 - d)) - k$, update saldo & riwayat atomik | `200 OK` |
+| `GET /transactions/{user_id}` | Riwayat transaksi terurut kronologis (`?limit=&offset=`) | `200 OK` |
+| `POST /batch-quote` *(Bonus SIMD)* | Evaluasi beberapa tagihan paralel dalam satu vektor *ciphertext* tanpa ubah saldo | `200 OK` |
+
+#### Contoh Payload Endpoint Utama
+
+<details>
+<summary><b>POST /activate</b> — Aktivasi akun baru</summary>
+
+Request:
+```json
+{
+  "user_id": "alice",
+  "params_b64": "<base64>",
+  "public_key_b64": "<base64>",
+  "relin_key_b64": "<base64>",
+  "initial_balance_ct_b64": "<base64>"
+}
+```
+Response (`201 Created`):
+```json
+{
+  "status": "activated",
+  "user_id": "alice",
+  "balance_ct_b64": "<base64>"
+}
+```
+</details>
+
+<details>
+<summary><b>GET /balance/{user_id}</b> dan <b>POST /topup</b> — Cek saldo dan isi ulang</summary>
+
+Request `POST /topup`:
+```json
+{
+  "user_id": "alice",
+  "amount_ct_b64": "<base64>"
+}
+```
+Response (`200 OK`, disertai header `X-Eval-Time-Ns` pada `/topup`):
+```json
+{
+  "user_id": "alice",
+  "balance_ct_b64": "<base64>"
+}
+```
+</details>
+
+<details>
+<summary><b>POST /transact</b> dan <b>GET /transactions/{user_id}</b> — Transaksi diskon dan riwayat</summary>
+
+Request `POST /transact` (`metadata_ct_b64` berisi vektor `[product_num_id, quantity, discount_num_id]`):
+```json
+{
+  "user_id": "alice",
+  "product_id": "PRD-001",
+  "discount_code": "COMBO10",
+  "quantity_ct_b64": "<base64>",
+  "metadata_ct_b64": "<base64>"
+}
+```
+Response (`200 OK`, disertai header `X-Eval-Time-Ns`):
+```json
+{
+  "transaction_id": "tx-9f3a1c8e2b4d0715",
+  "bill_ct_b64": "<base64>",
+  "balance_ct_b64": "<base64>"
+}
+```
+Response `GET /transactions/{user_id}` (`200 OK`):
+```json
+{
+  "user_id": "alice",
+  "transactions": [
+    {
+      "transaction_id": "tx-9f3a1c8e2b4d0715",
+      "metadata_ct_b64": "<base64>",
+      "bill_ct_b64": "<base64>"
+    }
+  ]
+}
+```
+</details>
+
+<details>
+<summary><b>POST /batch-quote</b> *(Bonus SIMD)* — Penawaran tagihan paralel</summary>
+
+- Jumlah elemen: `1` hingga kapasitas slot akun (`4.096` untuk `profile_a`, `8.192` untuk `profile_b`; batas server dikonfigurasi via `MAX_BATCH_SLOTS`). Batch kosong atau kelebihan slot mengembalikan `400 Bad Request`.
+- Slot ke-`i` pada `quantities_ct_b64` berkorespondensi 1-ke-1 dengan `items[i]` dan menghasilkan tagihan di slot ke-`i` pada `bills_ct_b64`; slot sisa (`i >= len(items)`) dipadding `0.0`.
+
+Request:
+```json
+{
+  "user_id": "alice",
+  "items": [
+    { "product_id": "PRD-001", "discount_code": "COMBO10" },
+    { "product_id": "PRD-002", "discount_code": "NONE" }
+  ],
+  "quantities_ct_b64": "<base64>"
+}
+```
+Response (`200 OK`, disertai header `X-Eval-Time-Ns`):
+```json
+{
+  "count": 2,
+  "bills_ct_b64": "<base64>"
+}
+```
+</details>
+
+#### Kontrak Interface Kriptografi (`crypto/`)
+- `ClientCrypto` (`crypto/client_interface.go`): `GenerateKeys`, `EncryptScalar`, `EncryptVector`, `DecryptScalar`, `DecryptVector`
+- `ServerEvaluator` (`crypto/server_interface.go`): `ValidateArtifacts`, `ValidateCiphertext`, `EvalTopup`, `EvalTransact`, `EvalBatchSIMD` *(tidak menerima `SecretKey` dan tidak menyediakan dekripsi)*
+
+---
+
+### 6. Cara Mengulang Pengujian <a name="cara-mengulang-pengujian"></a>
+
+#### Pengujian Unit, Integrasi, dan Keamanan (Go)
+```bash
+make compile                        # Cek kompilasi seluruh package Go
+make test                           # Jalankan seluruh uji client, crypto, server, dan bench
+go test -v ./server/...             # 21 suite integrasi backend (U01–U06, U08, U10, SQLite, SIMD, hardening)
+go test -v ./crypto/...             # Uji unit CKKS, U07 kedalaman perkalian, U08 tampering, U09 rlk, SIMD
+```
+
+#### Pengujian Performa & Akurasi (`benchmarks/`)
+```bash
+# Benchmark kriptografi murni (5 warmup + 30 run) untuk profile_a & profile_b
+make bench
+
+# Benchmark lengkap termasuk waktu end-to-end HTTP + SQLite (jalankan server di :8080 terlebih dahulu)
+SERVER_PORT=8080 DB_PATH=store.db CATALOG_PATH=config/catalog.json go run ./server
+go run ./cmd/bench -out-dir benchmarks -warmup 5 -runs 30 -server-url http://localhost:8080
+```
+Keluaran *raw data* tersimpan pada `benchmarks/` (`perf_raw.csv`, `accuracy_chains.csv`, `artifact_sizes.csv`, `simd_comparison.csv`, `report.json`, dan `summary.md`).
+
+#### Pengujian Frontend & End-to-End Peramban (Playwright)
 ```bash
 npm --prefix client/frontend run build
 npm --prefix client/frontend exec -- playwright install chromium
 npm --prefix client/frontend run test:e2e
 ```
 
-Setelah layanan toko tersedia, jalankan `make run` dan ulangi langkah penggunaan klien di atas melalui `http://localhost:3000`. Gunakan dua ID akun berbeda untuk memeriksa bahwa saldo dan riwayat masing-masing akun tetap terpisah setelah proses klien dijalankan ulang.
+---
+
+### Atribusi <a name="atribusi"></a>
 
 Gambar pada laman **About** dibuat oleh [Yue Ma](https://unsplash.com/photos/abstract-pastel-ribbons-flowing-on-a-soft-gradient-background-XCwh6mdPGB4) dan digunakan sesuai [lisensi Unsplash](https://unsplash.com/license).
 
----
-
-## 6. Pustaka Kripto & Parameter CKKS
-
-- **Pustaka FHE**: `github.com/tuneinsight/lattigo/v6` versi **v6.2.0** (Go `1.24+`, optimasi NTT dan pemeriksaan keamanan bawaan aktif).
-- **Dokumentasi**: https://pkg.go.dev/github.com/tuneinsight/lattigo/v6
-- **Profil Parameter (`config/ckks_profiles.json`)**:
-  - `profile_a` *(default)*: `log_n = 13` ($N = 8192$, 4096 slot), `log_q = [55, 40, 40]`, `log_p = [55]`, `log_default_scale = 40` ($\Delta = 2^{40}$, kedalaman perkalian = 2, $\log_2(QP) = 190 \le 218$ untuk keamanan RLWE 128-bit).
-  - `profile_b`: `log_n = 14` ($N = 16384$, 8192 slot), `log_q = [60, 45, 45, 45]`, `log_p = [60]`, `log_default_scale = 45` ($\Delta = 2^{45}$, kedalaman perkalian = 3, $\log_2(QP) = 255 \le 438$ untuk keamanan RLWE 128-bit).
-- **Pengujian & Benchmark**:
-  - `go test -v ./crypto/... ./cmd/bench/...` menjalankan skenario U01–U09, uji kedalaman perkalian, *tampering*, isolasi kunci, Bonus SIMD (2 & 8 item), serta 5 rangkaian transaksi berurutan pada kedua profil.
-  - `make bench` menghasilkan data mentah CSV/JSON dan ringkasan di folder `benchmarks/`. Untuk benchmark *end-to-end* HTTP + SQLite saat server berjalan di `:8080`, jalankan:
-    ```bash
-    go run ./cmd/bench -out-dir benchmarks -warmup 5 -runs 30 -server-url http://localhost:8080
-    ```
-
-### Docker
-```bash
-make docker-up     # Build & jalankan server (:8080) + client (:3000)
-make docker-down   # Hentikan container
-```
+<!-- Badge & URL References -->
+[Go-badge]: https://img.shields.io/badge/Go-1.24+-00ADD8?style=for-the-badge&logo=go&logoColor=white
+[Go-url]: https://go.dev/
+[Lattigo-badge]: https://img.shields.io/badge/Lattigo-v6.2.0-1E293B?style=for-the-badge&logo=letsencrypt&logoColor=white
+[Lattigo-url]: https://pkg.go.dev/github.com/tuneinsight/lattigo/v6
+[SQLite-badge]: https://img.shields.io/badge/SQLite-WAL-003B57?style=for-the-badge&logo=sqlite&logoColor=white
+[SQLite-url]: https://www.sqlite.org/
+[Vue-badge]: https://img.shields.io/badge/Vue.js-3.5-4FC08D?style=for-the-badge&logo=vue.js&logoColor=white
+[Vue-url]: https://vuejs.org/
+[TS-badge]: https://img.shields.io/badge/TypeScript-6.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white
+[TS-url]: https://www.typescriptlang.org/
+[Vite-badge]: https://img.shields.io/badge/Vite-8.2-646CFF?style=for-the-badge&logo=vite&logoColor=white
+[Vite-url]: https://vite.dev/
+[Docker-badge]: https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white
+[Docker-url]: https://www.docker.com/
