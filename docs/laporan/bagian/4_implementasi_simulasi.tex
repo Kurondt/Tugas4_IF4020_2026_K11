@@ -1,27 +1,396 @@
 \chapter{IMPLEMENTASI DAN SIMULASI}
 
 \section{Pemilihan Pustaka dan Profil CKKS}
-% TODO [Tim Kriptografi]: Lengkapi pemilihan Lattigo v6 dan dua profil parameter CKKS.
-\lipsum[17][1-4]
+Lapisan kriptografi pada sistem ini diimplementasikan dalam bahasa Go versi 1.24 pada direktori \texttt{crypto} menggunakan pustaka \texttt{lattigo} versi \texttt{v6.2.0}\subcite{lattigo}. Pemilihan Lattigo dibandingkan alternatif seperti Microsoft SEAL, TenSEAL, maupun OpenFHE didasarkan pada keselarasan ekosistem bahasa serta kemudahan distribusi. Lattigo ditulis sepenuhnya dalam bahasa Go sehingga dapat dikompilasi bersama layanan \texttt{client} dan \texttt{server} menjadi biner statis dengan \texttt{CGO\_ENABLED=0} tanpa ketergantungan pada pustaka C/C++ lintas bahasa. Selain itu, Lattigo v6 menyediakan implementasi RNS-CKKS dengan optimasi NTT bawaan serta antarmuka serialisasi biner standar untuk parameter, kunci, dan \textit{ciphertext}\subcite{lattigo,sidqi}.
+
+\textit{Package} \texttt{crypto} disusun ke dalam beberapa file berdasarkan tanggung jawabnya: \texttt{profiles.go} menangani pemuatan dan validasi profil parameter, \texttt{lattigo\_client.go} mengimplementasikan operasi kriptografi sisi klien, \texttt{lattigo\_server.go} mengimplementasikan evaluator homomorfik sisi server, \texttt{lattigo\_codec.go} menangani serialisasi biner dan pengodean Base64, sedangkan \texttt{client\_interface.go}, \texttt{server\_interface.go}, dan \texttt{types.go} mendefinisikan kontrak data antarproses.
 
 \subsection{Dua Profil Parameter}
-\lipsum[18][1-3]
+Sistem menyediakan dua profil parameter CKKS berlevel yang disimpan pada \texttt{config/ckks\_profiles.json} dan dimuat melalui fungsi \texttt{LoadProfiles} serta \texttt{ProfileByName} di \texttt{crypto/profiles.go}. Profil \texttt{profile\_a} ditetapkan sebagai profil bawaan untuk beban transaksi ringan dengan kedalaman perkalian dua, sedangkan \texttt{profile\_b} menyediakan presisi lebih tinggi, kapasitas slot dua kali lebih besar, serta kedalaman perkalian tiga. Rincian kedua profil tersebut dirangkum pada Tabel~\ref{tab:profil-ckks}.
+
+\begin{table}[H]
+  \centering
+  \caption{Perbandingan dua profil parameter CKKS pada \texttt{config/ckks\_profiles.json}.}
+  \label{tab:profil-ckks}
+  \begin{tabularx}{\textwidth}{@{}lXX@{}}
+    \toprule
+    \textbf{Parameter} & \textbf{\texttt{profile\_a} (bawaan)} & \textbf{\texttt{profile\_b}} \\
+    \midrule
+    Derajat polinomial ($N$) & $2^{13} = 8192$ (\texttt{log\_n = 13}) & $2^{14} = 16384$ (\texttt{log\_n = 14}) \\
+    Kapasitas slot SIMD ($N/2$) & 4096 slot & 8192 slot \\
+    Rantai modulus (\texttt{log\_q}) & \texttt{[55, 40, 40]} & \texttt{[60, 45, 45, 45]} \\
+    Modulus bantu (\texttt{log\_p}) & \texttt{[55]} & \texttt{[60]} \\
+    Faktor skala bawaan ($\Delta$) & $2^{40}$ (\texttt{log\_default\_scale = 40}) & $2^{45}$ (\texttt{log\_default\_scale = 45}) \\
+    Kedalaman perkalian & 2 & 3 \\
+    Total ukuran bit $\log_2(QP)$ & 190 (batas 128-bit: 218) & 255 (batas 128-bit: 438) \\
+    Batas magnitudo klien & 500.000 & 5.000.000 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Sebelum parameter digunakan untuk membangkitkan kunci, fungsi \texttt{BuildCKKSParameters} di \texttt{crypto/profiles.go} memverifikasi syarat struktural dan batas keamanan RLWE. Fungsi ini mensyaratkan panjang \texttt{LogQ} minimal tiga prima agar kedalaman perkalian mencapai paling sedikit dua (\texttt{params.MaxLevel() >= 2}), keberadaan minimal satu modulus bantu pada \texttt{LogP}, serta pemeriksaan batas atas $\log_2(QP)$ terhadap peta \texttt{maxLogQP128} untuk menjaga tingkat keamanan RLWE 128-bit\subcite{albrecht2018}. Implementasi asli validasi profil tersebut diperlihatkan pada Kode~\ref{lst:crypto-profiles}.
+
+\begin{lstlisting}[caption={Pembangunan dan validasi batas keamanan 128-bit parameter CKKS pada \texttt{crypto/profiles.go}.},label={lst:crypto-profiles}]
+var maxLogQP128 = map[int]int{
+	12: 109,
+	13: 218,
+	14: 438,
+	15: 881,
+	16: 1770,
+}
+
+func BuildCKKSParameters(profile ProfileConfig) (ckks.Parameters, error) {
+	if profile.LogN <= 0 {
+		return ckks.Parameters{}, errors.New(
+			"invalid profile: log_n must be positive",
+		)
+	}
+	if len(profile.LogQ) < 3 {
+		return ckks.Parameters{}, errors.New(
+			"invalid profile: log_q must have at least 3 moduli for depth >= 2",
+		)
+	}
+	if len(profile.LogP) < 1 {
+		return ckks.Parameters{}, errors.New(
+			"invalid profile: log_p must have at least 1 auxiliary modulus",
+		)
+	}
+	if profile.LogDefaultScale <= 0 {
+		return ckks.Parameters{}, errors.New(
+			"invalid profile: log_default_scale must be positive",
+		)
+	}
+
+	params, err := ckks.NewParametersFromLiteral(ckks.ParametersLiteral{
+		LogN:            profile.LogN,
+		LogQ:            profile.LogQ,
+		LogP:            profile.LogP,
+		LogDefaultScale: profile.LogDefaultScale,
+	})
+	if err != nil {
+		return ckks.Parameters{}, fmt.Errorf("create CKKS parameters: %w", err)
+	}
+
+	if params.MaxLevel() < 2 {
+		return ckks.Parameters{}, fmt.Errorf(
+			"insufficient multiplicative depth: got %d, need >= 2",
+			params.MaxLevel(),
+		)
+	}
+
+	secBits := profile.SecurityBits
+	if secBits == 0 {
+		secBits = 128
+	}
+	if secBits >= 128 {
+		maxQP, ok := maxLogQP128[profile.LogN]
+		if !ok {
+			return ckks.Parameters{}, fmt.Errorf(
+				"unsupported log_n=%d for 128-bit security check",
+				profile.LogN,
+			)
+		}
+		if params.LogQP() > float64(maxQP) {
+			return ckks.Parameters{}, fmt.Errorf(
+				"profile %q violates 128-bit RLWE security: "+
+					"log2(QP)=%.2f exceeds max %d for log_n=%d",
+				profile.Name, params.LogQP(), maxQP, profile.LogN,
+			)
+		}
+	}
+
+	return params, nil
+}
+\end{lstlisting}
 
 \section{Implementasi Operasi CKKS}
-% TODO [Tim Kriptografi]: Lengkapi pemetaan operasi, pengelolaan level dan skala, serta serialisasi.
-\lipsum[19][1-4]
+Pemisahan tanggung jawab kriptografi ditegakkan melalui dua antarmuka terpisah: \texttt{ClientCrypto} yang diimplementasikan oleh \texttt{lattigoClientCrypto} pada \texttt{crypto/lattigo\_client.go}, serta \texttt{ServerEvaluator} yang diimplementasikan oleh \texttt{lattigoServerEvaluator} pada \texttt{crypto/lattigo\_server.go}. Seluruh pertukaran artefak di batas antarmuka menggunakan string Base64 standar, dan \texttt{ServerEvaluator} hanya menerima struktur \texttt{PublicArtifacts} (\texttt{ParamsB64}, \texttt{PublicB64}, \texttt{RelinB64}) tanpa pernah menerima \texttt{SecretKey} ataupun menyediakan operasi dekripsi.
 
 \subsection{Pemetaan Operasi ke API Pustaka}
-\lipsum[20][1-3]
+Seluruh operasi dasar CKKS dipetakan langsung ke \textit{package} \texttt{core/rlwe} dan \texttt{schemes/ckks} milik Lattigo v6\subcite{lattigo}. Pada sisi klien, \texttt{EncryptScalar} dan \texttt{DecryptScalar} mendelegasikan pemrosesan ke \texttt{EncryptVector} dan \texttt{DecryptVector} dengan panjang satu elemen agar jalur pengodean tunggal dan vektor SIMD bersifat seragam. Sebelum mengenkripsi vektor, \texttt{EncryptVector} memeriksa bahwa larik masukan tidak kosong, tidak melebihi \texttt{params.MaxSlots()}, serta seluruh elemennya bernilai berhingga (bukan \texttt{NaN} atau \texttt{Inf}). Ringkasan pemetaan operasi ke API Lattigo disajikan pada Tabel~\ref{tab:pemetaan-api}, sedangkan potongan implementasi pembangkitan kunci dan enkripsi vektor pada \texttt{crypto/lattigo\_client.go} ditampilkan pada Kode~\ref{lst:crypto-client}.
+
+\begin{table}[H]
+  \centering
+  \small
+  \caption{Pemetaan operasi CKKS pada \textit{package} \texttt{crypto} ke API Lattigo v6.}
+  \label{tab:pemetaan-api}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Operasi Aplikasi} & \textbf{API Lattigo v6 yang Digunakan} \\
+    \midrule
+    Pembangkitan kunci (\texttt{GenerateKeys}) & \texttt{rlwe.NewKeyGenerator}, \texttt{GenKeyPairNew}, \texttt{GenRelinearizationKeyNew} \\
+    Enkripsi (\texttt{EncryptScalar}, \texttt{EncryptVector}) & \texttt{ckks.NewEncoder}, \texttt{ckks.NewPlaintext}, \texttt{Encode}, \texttt{rlwe.NewEncryptor}, \texttt{EncryptNew} \\
+    Dekripsi (\texttt{DecryptScalar}, \texttt{DecryptVector}) & \texttt{rlwe.NewDecryptor}, \texttt{DecryptNew}, \texttt{ckks.NewEncoder}, \texttt{Decode} \\
+    Evaluasi saldo (\texttt{EvalTopup}) & \texttt{rlwe.NewMemEvaluationKeySet}, \texttt{ckks.NewEvaluator}, \texttt{DropLevel}, \texttt{AddNew} \\
+    Evaluasi transaksi \& \textit{batch} (\texttt{EvalTransact}, \texttt{EvalBatchSIMD}) & \texttt{GetOptimalScalingFactor}, \texttt{MulRelinNew}, \texttt{Rescale}, \texttt{SubNew}, \texttt{DropLevel} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{lstlisting}[caption={Implementasi pembangkitan kunci dan enkripsi vektor pada \texttt{crypto/lattigo\_client.go}.},label={lst:crypto-client}]
+func (c *lattigoClientCrypto) GenerateKeys(
+	profile ProfileConfig,
+) (KeyBundle, error) {
+	params, err := BuildCKKSParameters(profile)
+	if err != nil {
+		return KeyBundle{}, err
+	}
+
+	kgen := rlwe.NewKeyGenerator(params)
+	sk, pk := kgen.GenKeyPairNew()
+	rlk := kgen.GenRelinearizationKeyNew(sk)
+
+	paramsB64, err := marshalToB64(params)
+	if err != nil {
+		return KeyBundle{}, fmt.Errorf("marshal params: %w", err)
+	}
+	secretB64, err := marshalToB64(sk)
+	if err != nil {
+		return KeyBundle{}, fmt.Errorf("marshal secret key: %w", err)
+	}
+	publicB64, err := marshalToB64(pk)
+	if err != nil {
+		return KeyBundle{}, fmt.Errorf("marshal public key: %w", err)
+	}
+	relinB64, err := marshalToB64(rlk)
+	if err != nil {
+		return KeyBundle{}, fmt.Errorf("marshal relinearization key: %w", err)
+	}
+
+	return KeyBundle{
+		ParamsB64: paramsB64,
+		SecretB64: secretB64,
+		PublicB64: publicB64,
+		RelinB64:  relinB64,
+	}, nil
+}
+
+func (c *lattigoClientCrypto) EncryptVector(
+	paramsB64, publicB64 string, values []float64,
+) (string, error) {
+	if len(values) == 0 {
+		return "", errors.New("values slice must not be empty")
+	}
+	for i, v := range values {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "", fmt.Errorf("values[%d] is not a finite number", i)
+		}
+	}
+
+	params, err := decodeParams(paramsB64)
+	if err != nil {
+		return "", err
+	}
+	if len(values) > params.MaxSlots() {
+		return "", fmt.Errorf(
+			"vector length %d exceeds max slots %d",
+			len(values), params.MaxSlots(),
+		)
+	}
+
+	pk, err := decodePublicKey(params, publicB64)
+	if err != nil {
+		return "", err
+	}
+
+	encoder := ckks.NewEncoder(params)
+	encryptor := rlwe.NewEncryptor(params, pk)
+
+	pt := ckks.NewPlaintext(params, params.MaxLevel())
+	if err := encoder.Encode(values, pt); err != nil {
+		return "", fmt.Errorf("encode plaintext: %w", err)
+	}
+
+	ct, err := encryptor.EncryptNew(pt)
+	if err != nil {
+		return "", fmt.Errorf("encrypt plaintext: %w", err)
+	}
+
+	ctB64, err := marshalToB64(ct)
+	if err != nil {
+		return "", fmt.Errorf("marshal ciphertext: %w", err)
+	}
+	return ctB64, nil
+}
+\end{lstlisting}
 
 \subsection{Pengelolaan Level dan Skala}
-\lipsum[21][1-3]
+Evaluasi rumus tagihan $t = (p \cdot q \cdot (1 - d)) - k$ pada \texttt{EvalTransact} maupun \texttt{EvalBatchSIMD} dijalankan melalui fungsi bersama \texttt{evalBillPipeline} di \texttt{crypto/lattigo\_server.go}. Sebelum memanggil fungsi tersebut, server memastikan level \textit{ciphertext} kuantitas memenuhi \texttt{qtyCT.Level() >= 2} agar kapasitas rantai modulus mencukupi dua kali perkalian homomorfik beserta penskalaan ulang.
+
+Agar faktor skala tidak menyimpang setelah operasi \texttt{Rescale} dengan prima RNS yang nilainya mendekati $\Delta$, server memanfaatkan \texttt{params.GetOptimalScalingFactor} untuk menghitung skala pengodean \textit{ciphertext} harga (\texttt{cP}) dan faktor diskon (\texttt{cD}). Dengan cara ini, hasil \texttt{eval.MulRelinNew} diikuti \texttt{eval.Rescale} kembali memiliki skala tepat sebesar \texttt{params.DefaultScale()}. Selanjutnya, potongan tetap \texttt{fixedCuts} dienkripsi melalui \texttt{encryptAtLevelAndScale} pada level dan skala yang sama persis dengan \texttt{cV} sebelum dikurangkan dengan \texttt{eval.SubNew}. Ketika saldo diperbarui pada \texttt{EvalTopup} atau tahap akhir \texttt{EvalTransact}, fungsi \texttt{alignLevelsAndVerifyScale} terlebih dahulu memverifikasi kesamaan skala kedua operan lalu menyamakan levelnya menggunakan \texttt{eval.DropLevel} pada operan yang berlevel lebih tinggi, sebagaimana terlihat pada Kode~\ref{lst:crypto-level-scale}.
+
+\begin{lstlisting}[caption={Evaluasi dua tingkat perkalian serta penyelarasan level dan skala pada \texttt{crypto/lattigo\_server.go}.},label={lst:crypto-level-scale}]
+func evalBillPipeline(
+	params ckks.Parameters,
+	encoder *ckks.Encoder,
+	encryptor *rlwe.Encryptor,
+	eval *ckks.Evaluator,
+	qtyCT *rlwe.Ciphertext,
+	prices, discountFactors, fixedCuts []float64,
+) (*rlwe.Ciphertext, error) {
+	pScale := params.GetOptimalScalingFactor(
+		qtyCT.Scale, params.DefaultScale(), qtyCT.Level(),
+	)
+	cP, err := encryptAtLevelAndScale(
+		params, encoder, encryptor, prices, qtyCT.Level(), pScale,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt price: %w", err)
+	}
+
+	cU, err := eval.MulRelinNew(cP, qtyCT)
+	if err != nil {
+		return nil, fmt.Errorf("mul price*qty: %w", err)
+	}
+	if err := eval.Rescale(cU, cU); err != nil {
+		return nil, fmt.Errorf("rescale price*qty: %w", err)
+	}
+
+	dScale := params.GetOptimalScalingFactor(
+		cU.Scale, params.DefaultScale(), cU.Level(),
+	)
+	cD, err := encryptAtLevelAndScale(
+		params, encoder, encryptor, discountFactors, cU.Level(), dScale,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt discount factor: %w", err)
+	}
+
+	cV, err := eval.MulRelinNew(cU, cD)
+	if err != nil {
+		return nil, fmt.Errorf("mul subtotal*(1-d): %w", err)
+	}
+	if err := eval.Rescale(cV, cV); err != nil {
+		return nil, fmt.Errorf("rescale subtotal*(1-d): %w", err)
+	}
+
+	cK, err := encryptAtLevelAndScale(
+		params, encoder, encryptor, fixedCuts, cV.Level(), cV.Scale,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt fixed cut: %w", err)
+	}
+	cT, err := eval.SubNew(cV, cK)
+	if err != nil {
+		return nil, fmt.Errorf("subtract fixed cut: %w", err)
+	}
+
+	return cT, nil
+}
+
+func alignLevelsAndVerifyScale(
+	eval *ckks.Evaluator, a, b *rlwe.Ciphertext,
+) error {
+	if a.Scale.Cmp(b.Scale) != 0 {
+		return fmt.Errorf(
+			"ciphertext scale mismatch: %.6g vs %.6g",
+			a.Scale.Float64(), b.Scale.Float64(),
+		)
+	}
+	alignLevels(eval, a, b)
+	return nil
+}
+
+func alignLevels(eval *ckks.Evaluator, a, b *rlwe.Ciphertext) {
+	if a.Level() > b.Level() {
+		eval.DropLevel(a, a.Level()-b.Level())
+	} else if b.Level() > a.Level() {
+		eval.DropLevel(b, b.Level()-a.Level())
+	}
+}
+\end{lstlisting}
 
 \subsection{Serialisasi dan Base64}
-\lipsum[22][1-3]
+Serialisasi dan validasi artefak kriptografi ditangani pada \texttt{crypto/lattigo\_codec.go}. Fungsi \texttt{marshalToB64} mengubah objek yang mengimplementasikan \texttt{encoding.BinaryMarshaler} menjadi larik \textit{byte} melalui \texttt{MarshalBinary()}, kemudian mengodekannya menjadi string Base64 standar memakai \texttt{base64.StdEncoding.EncodeToString} sesuai RFC 4648\subcite{rfc4648}.
+
+Pada jalur deserialisasi, \texttt{unmarshalFromB64} menolak string kosong maupun pengodean Base64 yang rusak, serta memasang \texttt{defer recover()} untuk menangkap potensi \textit{panic} dari pustaka ketika menerima muatan biner yang dimodifikasi. Khusus untuk objek \texttt{rlwe.Ciphertext}, \texttt{rlwe.PublicKey}, \texttt{rlwe.SecretKey}, dan \texttt{rlwe.RelinearizationKey}, pembacaan dilakukan melalui \texttt{ReadFrom} dengan pembungkus \texttt{safeBufferReader} agar muatan biner yang terpotong langsung mengembalikan \texttt{io.EOF} tanpa memicu rekursi tak hingga, sekaligus memastikan seluruh \textit{byte} muatan habis terbaca (\texttt{n == int64(len(raw))}). Setelah deserialisasi berhasil, fungsi \texttt{decodeParams}, \texttt{decodePublicKey}, \texttt{decodeSecretKey}, \texttt{decodeRelinKey}, dan \texttt{decodeCiphertext} memeriksa kecocokan derajat polinomial \texttt{N()}, rentang level, jumlah polinomial \textit{ciphertext} (\texttt{len(ct.Value) == 2}), serta keabsahan nilai skala seperti diperlihatkan pada Kode~\ref{lst:crypto-codec}.
+
+\begin{lstlisting}[caption={Serialisasi Base64, deserialisasi aman, dan validasi \textit{ciphertext} pada \texttt{crypto/lattigo\_codec.go}.},label={lst:crypto-codec}]
+func marshalToB64(m encoding.BinaryMarshaler) (string, error) {
+	raw, err := m.MarshalBinary()
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(raw), nil
+}
+
+func unmarshalFromB64(
+	b64 string, u encoding.BinaryUnmarshaler,
+) (err error) {
+	if b64 == "" {
+		return errors.New("empty base64 payload")
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return fmt.Errorf("invalid base64: %w", err)
+	}
+	if len(raw) == 0 {
+		return errors.New("empty binary payload")
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf(
+				"binary unmarshal panicked on malformed input: %v", r,
+			)
+		}
+	}()
+	switch v := u.(type) {
+	case *rlwe.Ciphertext, *rlwe.PublicKey,
+		*rlwe.SecretKey, *rlwe.RelinearizationKey:
+		rf := v.(io.ReaderFrom)
+		n, readErr := rf.ReadFrom(&safeBufferReader{data: raw})
+		if readErr != nil {
+			return fmt.Errorf("binary unmarshal failed: %w", readErr)
+		}
+		if n != int64(len(raw)) {
+			return fmt.Errorf(
+				"binary unmarshal length mismatch: read %d of %d bytes",
+				n, len(raw),
+			)
+		}
+		return nil
+	default:
+		if err = u.UnmarshalBinary(raw); err != nil {
+			return fmt.Errorf("binary unmarshal failed: %w", err)
+		}
+		return nil
+	}
+}
+
+func decodeCiphertext(
+	params ckks.Parameters, ctB64 string,
+) (*rlwe.Ciphertext, error) {
+	ct := new(rlwe.Ciphertext)
+	if err := unmarshalFromB64(ctB64, ct); err != nil {
+		return nil, fmt.Errorf("decode ciphertext: %w", err)
+	}
+	if len(ct.Value) != 2 {
+		return nil, fmt.Errorf(
+			"ciphertext degree %d is invalid "+
+				"(expected degree 1 / 2 polynomials)",
+			len(ct.Value)-1,
+		)
+	}
+	for i := range ct.Value {
+		if ct.Value[i].N() != params.N() {
+			return nil, errors.New(
+				"ciphertext ring degree does not match params",
+			)
+		}
+	}
+	if ct.Level() < 0 || ct.Level() > params.MaxLevel() {
+		return nil, errors.New("ciphertext level is out of range for params")
+	}
+	scaleVal := ct.Scale.Float64()
+	if math.IsNaN(scaleVal) || math.IsInf(scaleVal, 0) || scaleVal <= 0 {
+		return nil, errors.New("ciphertext has invalid scale")
+	}
+	return ct, nil
+}
+\end{lstlisting}
 
 \section{Implementasi Layanan Backend}
-Layanan \textit{backend} diimplementasikan dalam bahasa Go pada direktori \texttt{server/} yang terdiri atas enam berkas sumber utama: \texttt{main.go}, \texttt{handlers.go}, \texttt{service.go}, \texttt{db.go}, \texttt{catalog.go}, dan \texttt{schema.sql}. Saat dijalankan melalui \texttt{server/main.go}, program membaca konfigurasi dari variabel lingkungan \texttt{SERVER\_PORT} (bawaan \texttt{8080}), \texttt{CATALOG\_PATH} (bawaan \texttt{config/catalog.json}), \texttt{DB\_PATH} (bawaan \texttt{store.db}), dan opsional \texttt{MAX\_BATCH\_SLOTS}. Katalog produk dan diskon divalidasi saat \textit{startup} di \texttt{catalog.go} untuk memastikan tidak ada harga negatif, tarif diskon di luar rentang $[0, 1]$, serta duplikasi \texttt{id} atau \texttt{num\_id}.
+Layanan \textit{backend} diimplementasikan dalam bahasa Go pada direktori \texttt{server/} yang terdiri atas enam berkas sumber utama: \texttt{main.go}, \texttt{handlers.go}, \texttt{service.go}, \texttt{db.go}, \texttt{catalog.go}, dan \texttt{schema.sql}. Saat dijalankan melalui \texttt{server/main.go}, program membaca konfigurasi dari variabel lingkungan \texttt{SERVER\_PORT} (default \texttt{8080}), \texttt{CATALOG\_PATH} (default \texttt{config/catalog.json}), \texttt{DB\_PATH} (default \texttt{store.db}), dan opsional \texttt{MAX\_BATCH\_SLOTS}. Katalog produk dan diskon divalidasi saat \textit{startup} di \texttt{catalog.go} untuk memastikan tidak ada harga negatif, tarif diskon di luar rentang $[0, 1]$, serta duplikasi \texttt{id} atau \texttt{num\_id}.
 
 Penguatan keamanan dan keandalan HTTP diterapkan pada \texttt{server/handlers.go} dan \texttt{server/main.go} menggunakan pustaka standar Go \texttt{net/http}\subcite{gostdlib}. Fungsi \texttt{decodeJSON} membungkus \textit{body} permintaan dengan \texttt{http.MaxBytesReader} berbatas 128 MiB agar muatan aktivasi yang memuat kunci publik dan \textit{relinearization key} berukuran besar tetap tertampung tanpa membuka celah kehabisan memori. Dekoder JSON mengaktifkan \texttt{DisallowUnknownFields()} untuk menolak \textit{field} asing seperti \texttt{secret\_key\_b64} atau nominal \textit{plaintext}, serta memeriksa tidak adanya token JSON susulan (\textit{trailing JSON}) setelah objek utama. Setiap respons menyertakan \textit{header} \texttt{X-Content-Type-Options: nosniff}, sedangkan server HTTP dikonfigurasi dengan \texttt{ReadHeaderTimeout} 10 detik, \texttt{ReadTimeout} 60 detik, \texttt{WriteTimeout} 120 detik, \texttt{IdleTimeout} 120 detik, dan mekanisme \textit{graceful shutdown} berbatas 15 detik terhadap sinyal \texttt{SIGINT} dan \texttt{SIGTERM} agar \textit{checkpoint} SQLite WAL berjalan bersih.
 
