@@ -1,16 +1,93 @@
 \chapter{DASAR TEORI}
 
 \section{Skema CKKS dan Dasar RLWE}
-\lipsum[4][1-4]
+
+Skema CKKS (\textit{Cheon-Kim-Kim-Song}) adalah skema enkripsi homomorfik untuk aritmetika bilangan aproksimatif yang diusulkan oleh Cheon dkk.\subcite{cheon2017}. Berbeda dengan skema homomorfik eksak seperti BFV atau BGV yang memisahkan galat (\textit{noise}) dari pesan, CKKS memperlakukan galat enkripsi sebagai bagian dari galat pembulatan pada bilangan riil atau kompleks. Akibatnya, dekripsi mengembalikan nilai aproksimasi $m' \approx m$ yang cukup dekat dengan nilai asli selama galat tidak melampaui batas presisi yang ditentukan\subcite{cheon2017}. Dukungan terhadap aritmetika bilangan riil menjadikan CKKS relevan untuk pemrosesan data numerik pada komputasi awan, termasuk pengelolaan saldo dan perhitungan transaksi toko daring\subcite{sidqi}.
+
+Keamanan skema CKKS bertumpu pada masalah \textit{Ring Learning With Errors} (RLWE) yang dirumuskan oleh Lyubashevsky, Peikert, dan Regev\subcite{lyubashevsky2010}. Operasi skema berlangsung di atas gelanggang polinomial siklotomik $R = \mathbb{Z}[X]/(X^N + 1)$ dengan derajat $N$ berupa pangkat dua, serta gelanggang hasil bagi $R_q = R/qR$. Pada masalah RLWE, diberikan polinomial acak seragam $a \in R_q$, polinomial kunci rahasia $s \in R$ berkoefisien kecil, dan galat acak $e \in R$ dari distribusi diskret tertentu, pasangan $(a, b)$ dengan
+\[
+b = -a \cdot s + e \pmod{q}
+\]
+sulit dibedakan secara komputasi dari pasangan acak seragam pada $R_q^2$\subcite{lyubashevsky2010}.
+
+Pada skema enkripsi kunci publik CKKS, kunci publik dibentuk sebagai $pk = (b, a) \in R_q^2$. Enkripsi pesan polinomial $m \in R$ menghasilkan \textit{ciphertext} berupa pasangan polinomial $ct = (c_0, c_1) \in R_q^2$ dengan memanfaatkan sampel acak baru serta galat kecil. Dekripsi menggunakan kunci rahasia $s$ menghitung
+\[
+c_0 + c_1 \cdot s \equiv m + e' \pmod{q}
+\]
+dengan $e'$ merupakan akumulasi galat kecil\subcite{cheon2017}. Dalam praktik pengembangan perangkat lunak, operasi CKKS disediakan oleh beberapa pustaka kriptografi seperti Microsoft SEAL\subcite{seal}, TenSEAL\subcite{tenseal}, OpenFHE\subcite{openfhe}, dan Lattigo\subcite{lattigo}. Saat parameter, kunci publik, dan \textit{ciphertext} biner dipertukarkan antarproses melalui antarmuka teks atau HTTP, data biner tersebut dikodekan menggunakan pengodean Base64 standar sesuai RFC 4648\subcite{rfc4648}.
 
 \section{Pengodean dan Faktor Skala}
-\lipsum[5][1-4]
+
+Operasi RLWE bekerja pada polinomial berkoefisien bilangan bulat di $R$, sedangkan perhitungan transaksi melibatkan bilangan riil. CKKS menjembatani keduanya melalui pemetaan \textit{canonical embedding} yang memetakan vektor bilangan kompleks $\mathbf{z} \in \mathbb{C}^{N/2}$ ke ruang polinomial $R$ dengan memanfaatkan akar satuan primitif dari polinomial siklotomik $\Phi_{2N}(X) = X^N + 1$\subcite{cheon2017}. Pemetaan ini memungkinkan pengepakan hingga $N/2$ nilai ke dalam satu \textit{plaintext} polinomial, sehingga satu operasi penjumlahan atau perkalian homomorfik bekerja secara paralel pada seluruh $N/2$ slot (\textit{Single Instruction, Multiple Data} atau SIMD)\subcite{cheon2017,seal}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.45\textwidth]{ckks_roots.png}
+  \caption[Akar satuan primitif polinomial siklotomik pada pemetaan CKKS]{Ilustrasi akar satuan primitif untuk $\Phi_8(X) = 1 + X^4$ pada pemetaan \textit{canonical embedding} CKKS.\\Sumber: OpenMined (\url{https://openmined.org/blog/ckks-explained-part-1-simple-encoding-and-decoding/}).}
+  \label{fig:ckks_roots}
+\end{figure}
+
+Karena koefisien polinomial di $R$ harus berupa bilangan bulat, vektor masukan terlebih dahulu dikalikan dengan faktor skala (\textit{scaling factor}) $\Delta > 1$ sebelum dibulatkan ke bilangan bulat terdekat. Proses pengodean (\textit{encode}) dan pendekodean (\textit{decode}) dapat diringkas sebagai berikut\subcite{cheon2017,seal}:
+\begin{enumerate}
+  \item Pada pengodean, vektor $\mathbf{z} \in \mathbb{C}^{N/2}$ dipetakan melalui invers proyeksi kanonis $\pi^{-1}$ lalu diskalakan dan dibulatkan menjadi $m = \lfloor \Delta \cdot \pi^{-1}(\mathbf{z}) \rceil \in R$.
+  \item Pada pendekodean, polinomial hasil dekripsi $m' \in R$ dibagi kembali dengan faktor skala dan diproyeksikan menjadi $\mathbf{z}' = \pi(\Delta^{-1} \cdot m') \in \mathbb{C}^{N/2}$.
+\end{enumerate}
+
+Pemilihan nilai $\Delta$ menentukan pertukaran antara ketelitian dan kapasitas komputasi. Faktor skala yang lebih besar memperkecil galat pembulatan relatif sehingga meningkatkan presisi desimal hasil dekripsi, tetapi menghabiskan lebih banyak bit modulus pada setiap tingkat perkalian\subcite{cheon2017,seal}.
 
 \section{Rantai Modulus dan Kedalaman Perkalian}
-\lipsum[6][1-4]
+
+Pada mode berlevel (\textit{leveled} CKKS), skema mendukung evaluasi rangkaian aritmetika hingga kedalaman perkalian (\textit{multiplicative depth}) $L$ tertentu tanpa prosedur \textit{bootstrapping}. Pendekatan berlevel ini menghindari beban komputasi \textit{bootstrapping} yang tinggi pada aplikasi dengan kedalaman sirkuit tetap\subcite{sidqi}. Untuk mendukung evaluasi hingga $L$ tingkat perkalian, modulus \textit{ciphertext} disusun sebagai rantai modulus (\textit{modulus chain}) bertingkat $Q_L > Q_{L-1} > \dots > Q_0$\subcite{cheon2017,seal}.
+
+Implementasi modern seperti Lattigo\subcite{lattigo}, Microsoft SEAL\subcite{seal}, dan OpenFHE\subcite{openfhe} menggunakan representasi \textit{Residue Number System} (RNS), dengan setiap modulus tingkat $\ell$ didefinisikan sebagai hasil kali bilangan prima saling koprima:
+\[
+Q_\ell = \prod_{i=0}^{\ell} q_i, \qquad 0 \le \ell \le L.
+\]
+Melalui Teorema Sisa Cina (\textit{Chinese Remainder Theorem}), operasi aritmetika pada bilangan bulat besar modulo $Q_\ell$ dipecah menjadi operasi paralel modulo masing-masing prima $q_i$ yang berukuran kata mesin (64-bit)\subcite{seal,lattigo}.
+
+Penjumlahan homomorfik tidak menurunkan level \textit{ciphertext}, tetapi mensyaratkan kedua operan berada pada level dan skala yang selaras\subcite{seal}. Sebaliknya, setiap perkalian homomorfik yang diikuti penskalaan ulang membuang satu faktor prima teratas $q_\ell$, sehingga level \textit{ciphertext} turun dari $\ell$ menjadi $\ell - 1$. Apabila level mencapai nol, perkalian homomorfik tidak dapat dilanjutkan tanpa \textit{bootstrapping}. Di sisi lain, penambahan jumlah prima untuk memperdalam $L$ akan memperbesar ukuran bit total modulus $\log_2(Q_L P)$, yang dibatasi oleh syarat keamanan RLWE 128-bit untuk derajat polinomial $N$ yang dipilih sebagaimana ditunjukkan pada Gambar~\ref{fig:ckks_secparams}\subcite{albrecht2018}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{ckks_secparams.png}
+  \caption[Hubungan derajat polinomial, ukuran modulus, kedalaman, dan keamanan]{Hubungan antara derajat polinomial $N$, ukuran bit modulus $\log Q$, kedalaman perkalian $d$, dan batas keamanan 128-bit pada CKKS.\\Sumber: OpenMined (\url{https://openmined.org/blog/ckks-explained-part-5-rescaling/}).}
+  \label{fig:ckks_secparams}
+\end{figure}
 
 \section{Relinearisasi dan Penskalaan Ulang}
-\lipsum[7][1-4]
+
+Perkalian dua \textit{ciphertext} $ct_1 = (c_0, c_1)$ dan $ct_2 = (c'_0, c'_1)$ di atas $R_{Q_\ell}$ menghasilkan tiga komponen polinomial:
+\[
+(d_0, d_1, d_2) = (c_0 c'_0,\; c_0 c'_1 + c_1 c'_0,\; c_1 c'_1) \pmod{Q_\ell}.
+\]
+Dekripsi terhadap tupel tersebut memerlukan suku kuadrat $s^2$ dari kunci rahasia, yaitu $d_0 + d_1 s + d_2 s^2$. Jika tidak ditangani, jumlah komponen polinomial akan terus bertambah seiring bertambahnya perkalian\subcite{cheon2017,seal}.
+
+Relinearisasi (\textit{relinearization}) mengembalikan ukuran \textit{ciphertext} dari tiga komponen menjadi dua komponen $(c''_0, c''_1) \in R_{Q_\ell}^2$ yang dapat didekripsi kembali hanya dengan kunci rahasia $s$. Operasi ini menggunakan kunci evaluasi publik (\textit{relinearization key}) yang mengkodekan $s^2$ di bawah $s$ tanpa membocorkan kunci rahasia, serta memanfaatkan modulus bantu $P$ dalam proses \textit{key switching} untuk menjaga galat tetap terkendali\subcite{cheon2017,seal}.
+
+Selain bertambahnya jumlah komponen, perkalian dua \textit{ciphertext} yang masing-masing memuat faktor skala $\Delta$ menghasilkan pesan baru dengan faktor skala $\Delta^2$. Jika perkalian dilakukan berulang kali, magnitudo pesan akan tumbuh secara eksponensial dan cepat melampaui modulus $Q_\ell$. Penskalaan ulang (\textit{rescaling}) mengatasi hal tersebut dengan membagi komponen \textit{ciphertext} menggunakan prima teratas $q_\ell \approx \Delta$ dan membulatkannya ke bilangan bulat terdekat\subcite{cheon2017,seal}:
+\[
+ct' = \left\lfloor \frac{1}{q_\ell} \cdot ct \right\rceil \pmod{Q_{\ell-1}}.
+\]
+Langkah ini mengembalikan skala mendekati $\Delta$, menurunkan level \textit{ciphertext} dari $\ell$ ke $\ell - 1$ seperti diilustrasikan pada Gambar~\ref{fig:ckks_rescaling}, serta turut memperkecil galat enkripsi sebanding dengan faktor pembagi $q_\ell$\subcite{cheon2017}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\textwidth]{ckks_rescaling.png}
+  \caption[Ilustrasi penurunan level rantai modulus pada penskalaan ulang]{Ilustrasi penurunan level rantai modulus dari $q_L$ ke $q_{L-1}$ setelah perkalian dan penskalaan ulang (\textit{rescaling}).\\Sumber: OpenMined (\url{https://openmined.org/blog/ckks-explained-part-5-rescaling/}).}
+  \label{fig:ckks_rescaling}
+\end{figure}
 
 \section{Peran NTT}
-\lipsum[8][1-4]
+
+Sebagian besar biaya komputasi pada enkripsi, dekripsi, dan evaluasi homomorfik CKKS berasal dari perkalian polinomial pada gelanggang $R_{q_i} = \mathbb{Z}_{q_i}[X]/(X^N + 1)$. Untuk derajat $N$ yang besar seperti $2^{13}$ atau $2^{14}$, perkalian polinomial langsung memerlukan kompleksitas waktu $O(N^2)$ yang terlalu lambat untuk pemrosesan praktis\subcite{longa2016}.
+
+\textit{Number Theoretic Transform} (NTT) merupakan padanan \textit{Fast Fourier Transform} (FFT) yang bekerja secara eksak pada gelanggang bilangan bulat modulo prima $q_i$ tanpa galat bilangan titik-mengambang. Agar mendukung konvolusi \textit{negacyclic} modulo $X^N + 1$, setiap prima RNS $q_i$ dipilih memenuhi syarat $q_i \equiv 1 \pmod{2N}$ sehingga $\mathbb{Z}_{q_i}$ memiliki akar satuan primitif ke-$2N$\subcite{longa2016}.
+
+Dengan memanfaatkan NTT, perkalian dua polinomial $a(X)$ dan $b(X)$ di $R_{q_i}$ dilakukan melalui tiga tahap\subcite{longa2016}:
+\begin{enumerate}
+  \item Mengubah kedua polinomial dari domain koefisien ke domain evaluasi dengan transformasi maju $\hat{a} = \mathrm{NTT}(a)$ dan $\hat{b} = \mathrm{NTT}(b)$.
+  \item Mengalikan kedua vektor secara koefisien per koefisien (\textit{pointwise multiplication}) sebagai $\hat{c} = \hat{a} \odot \hat{b} \pmod{q_i}$ dalam kompleksitas $O(N)$.
+  \item Mengembalikan hasil ke domain koefisien melalui transformasi balik $c = \mathrm{INTT}(\hat{c})$.
+\end{enumerate}
+
+Pendekatan ini menurunkan kompleksitas perkalian polinomial dari $O(N^2)$ menjadi $O(N \log N)$ dan secara nyata menurunkan waktu eksekusi operasi CKKS dibandingkan perkalian tanpa NTT\subcite{sidqi,longa2016}. Pada implementasi RNS-CKKS seperti Lattigo, komponen polinomial dipertahankan dalam bentuk NTT selama operasi evaluasi homomorfik berlangsung untuk meminimalkan jumlah transformasi maju dan balik, kecuali saat operasi lintas basis RNS seperti penskalaan ulang atau \textit{key switching} memerlukan domain koefisien\subcite{lattigo}.

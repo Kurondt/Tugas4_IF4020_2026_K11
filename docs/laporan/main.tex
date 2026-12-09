@@ -62,6 +62,7 @@
 \graphicspath{{gambar/}}
 \usepackage{caption}
 \captionsetup{font=small,labelfont=bf,labelsep=period}
+\captionsetup[figure]{justification=centering}
 \usepackage{amsmath,amssymb,enumitem,xcolor,listings}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
@@ -94,6 +95,7 @@
   \chapter*{#1}%
   \addcontentsline{toc}{chapter}{#1}%
 }
+\newcommand{\subcite}[1]{\textsubscript{\cite{#1}}}
 
 \begin{document}
 \begin{titlepage}
