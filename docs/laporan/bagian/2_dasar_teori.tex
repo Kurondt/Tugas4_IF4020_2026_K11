@@ -18,7 +18,7 @@ dengan $e'$ merupakan akumulasi galat kecil\subcite{cheon2017}. Dalam praktik pe
 
 \section{Pengodean dan Faktor Skala}
 
-Operasi RLWE bekerja pada polinomial berkoefisien bilangan bulat di $R$, sedangkan perhitungan transaksi melibatkan bilangan riil. CKKS menjembatani keduanya melalui pemetaan \textit{canonical embedding} yang memetakan vektor bilangan kompleks $\mathbf{z} \in \mathbb{C}^{N/2}$ ke ruang polinomial $R$ dengan memanfaatkan akar satuan primitif dari polinomial siklotomik $\Phi_{2N}(X) = X^N + 1$\subcite{cheon2017}. Pemetaan ini memungkinkan pengepakan hingga $N/2$ nilai ke dalam satu \textit{plaintext} polinomial, sehingga satu operasi penjumlahan atau perkalian homomorfik bekerja secara paralel pada seluruh $N/2$ slot (\textit{Single Instruction, Multiple Data} atau SIMD)\subcite{cheon2017,seal}.
+Operasi RLWE bekerja pada polinomial berkoefisien bilangan bulat di $R$, sedangkan perhitungan transaksi melibatkan bilangan riil. CKKS menjembatani keduanya melalui pemetaan \textit{canonical embedding} yang memetakan vektor bilangan kompleks $\mathbf{z} \in \mathbb{C}^{N/2}$ ke ruang polinomial $R$ dengan memanfaatkan akar satuan primitif dari polinomial siklotomik $\Phi_{2N}(X) = X^N + 1$\subcite{cheon2017}. Pemetaan ini memungkinkan penggabungan hingga $N/2$ nilai ke dalam satu \textit{plaintext} polinomial, sehingga satu operasi penjumlahan atau perkalian homomorfik bekerja secara paralel pada seluruh $N/2$ slot (\textit{Single Instruction, Multiple Data} atau SIMD)\subcite{cheon2017,seal}.
 
 \begin{figure}[H]
   \centering

@@ -1,10 +1,29 @@
 \chapter{PENDAHULUAN}
 
 \section{Latar Belakang}
-\lipsum[1][1-5]
+
+Layanan transaksi daring menyimpan dan memproses data finansial pengguna seperti saldo, jumlah pembelian, serta riwayat transaksi pada server komputasi awan. Perlindungan standar seperti enkripsi saluran komunikasi dan enkripsi basis data menjaga kerahasiaan data saat dikirim maupun saat disimpan, tetapi server tetap harus mendekripsi data tersebut ke bentuk \textit{plaintext} ketika melakukan perhitungan tagihan atau pembaruan saldo. Kondisi ini membuka risiko kebocoran data apabila lingkungan server diakses pihak tidak berwenang.
+
+Enkripsi homomorfik memungkinkan operasi aritmetika dijalankan langsung pada data terenkripsi tanpa perlu mendekripsinya terlebih dahulu di sisi server. Untuk kebutuhan transaksi yang melibatkan bilangan riil seperti harga, diskon persentase, dan saldo, skema CKKS (\textit{Cheon-Kim-Kim-Song}) menjadi pendekatan yang sesuai karena mendukung aritmetika bilangan aproksimatif serta penggabungan banyak nilai dalam satu \textit{ciphertext}. Penelitian sebelumnya oleh Sidqi dkk. menunjukkan bahwa skema CKKS dapat diterapkan pada alur toko daring menggunakan pustaka Lattigo, meskipun penggunaan \textit{bootstrapping} penuh masih menimbulkan beban waktu komputasi yang tinggi.
+
+Tugas ini berfokus pada perancangan dan implementasi sistem transaksi toko daring berbasis CKKS berlevel (\textit{leveled} CKKS) menggunakan bahasa Go dan pustaka Lattigo\subcite{lattigo}. Sistem dipisahkan menjadi proses klien lokal yang memegang seluruh kunci rahasia serta proses server toko yang hanya menerima parameter publik, kunci evaluasi, dan \textit{ciphertext}. Implementasi kemudian diuji untuk memeriksa ketepatan fungsional, akurasi aproksimasi numerik, penolakan masukan tidak sah, serta kinerja waktu evaluasi pada dua profil parameter.
 
 \section{Tujuan Aplikasi}
-\lipsum[2][1-4]
+
+Aplikasi dibangun untuk menunjukkan pemrosesan transaksi toko daring dengan pemisahan peran kriptografi yang tegas antara klien dan server. Klien lokal bertugas membangkitkan pasangan kunci, mengelola cadangan kunci, melakukan enkripsi masukan pengguna, serta mendekripsi saldo dan riwayat yang dikembalikan server. Sebaliknya, server toko hanya menjalankan evaluasi homomorfik, validasi artefak, dan penyimpanan \textit{ciphertext} pada basis data SQLite tanpa pernah menerima kunci rahasia ataupun mencatat nilai sensitif dalam bentuk \textit{plaintext}.
+
+Untuk mendukung kebutuhan operasi toko daring, sistem menyediakan layanan aktivasi akun, pemeriksaan saldo, isi ulang saldo (\textit{top-up}), transaksi pembelian dengan aturan diskon katalog, serta pembacaan riwayat transaksi terenkripsi. Selain operasi tunggal, aplikasi juga mendukung penghitungan beberapa penawaran tagihan sekaligus dalam satu \textit{ciphertext} vektor melalui mekanisme SIMD (\textit{Single Instruction, Multiple Data}) tanpa mengubah saldo maupun riwayat akun.
+
+Aplikasi dirancang dengan dua profil parameter CKKS berlevel berkeamanan RLWE 128-bit, yaitu \texttt{profile\_a} sebagai profil bawaan ($N = 2^{13}$, 4096 slot, $\Delta = 2^{40}$, kedalaman perkalian 2) dan \texttt{profile\_b} ($N = 2^{14}$, 8192 slot, $\Delta = 2^{45}$, kedalaman perkalian 3). Seluruh artefak biner yang dipertukarkan antara klien dan server melalui REST API dikodekan menggunakan Base64 standar sesuai RFC 4648\subcite{rfc4648}. Pengujian aplikasi bertujuan mengukur ketepatan perhitungan dan beban komputasi pada lingkungan uji, bukan untuk menyatakan bahwa sistem siap langsung digunakan pada lingkungan produksi.
 
 \section{Penggunaan CKKS pada Saldo dan Transaksi}
-\lipsum[3][1-4]
+
+Pada sistem ini, saldo akun, nominal isi ulang, kuantitas pembelian, metadata transaksi, dan total tagihan seluruhnya direpresentasikan sebagai \textit{ciphertext} CKKS. Ketika pengguna melakukan isi ulang saldo, klien mengenkripsi nominal masukan dan mengirimkannya ke server. Server kemudian menjumlahkan \textit{ciphertext} saldo tersimpan dengan \textit{ciphertext} nominal isi ulang secara homomorfik setelah menyelaraskan level dan skalanya, sehingga saldo baru terbentuk tanpa server mengetahui nilai kedua operan.
+
+Pada proses pembelian produk, klien mengenkripsi kuantitas pembelian $q$ serta vektor metadata numerik yang memuat identitas produk, kuantitas, dan kode diskon. Server mengambil harga satuan $p$, persentase diskon $d$, dan potongan tetap $k$ dari katalog, lalu mengevaluasi tagihan terenkripsi dengan dua tingkat perkalian homomorfik yang diikuti relinearisasi dan penskalaan ulang:
+\[
+t = (p \cdot q \cdot (1 - d)) - k.
+\]
+Setelah tagihan terenkripsi $t$ diperoleh, server mengurangi \textit{ciphertext} saldo akun dengan $t$ secara homomorfik dan menyimpan saldo baru beserta \textit{ciphertext} tagihan dan metadata secara atomik ke dalam basis data.
+
+Untuk fitur perhitungan penawaran massal (\textit{batch quote}), klien menggabungkan daftar kuantitas dari beberapa produk ke dalam satu \textit{ciphertext} vektor hingga batas kapasitas slot profil (4096 slot pada \texttt{profile\_a} atau 8192 slot pada \texttt{profile\_b}). Server mengevaluasi rumus tagihan yang sama secara paralel pada seluruh slot dalam satu operasi vektor, kemudian mengembalikan satu \textit{ciphertext} berisi seluruh tagihan untuk didekripsi di sisi klien. Karena CKKS bersifat aproksimatif, hasil dekripsi pada klien mengandung galat pembulatan kecil yang besarnya bergantung pada faktor skala dan rangkaian operasi yang dijalankan\subcite{cheon2017}.
