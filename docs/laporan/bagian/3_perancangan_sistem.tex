@@ -89,7 +89,28 @@ Saat inisialisasi \texttt{NewStore}, server mengaktifkan \texttt{PRAGMA foreign\
 Untuk mencegah kondisi balapan (\textit{race condition}) atau pembaruan yang hilang (\textit{lost update}) ketika dua permintaan \texttt{POST /topup} atau \texttt{POST /transact} untuk akun yang sama tiba bersamaan, \texttt{StoreService} menggunakan mekanisme penguncian \textit{mutex} bergaris (\textit{striped mutex}) sebanyak 64 \textit{stripe} berbasis hash FNV-1a terhadap \texttt{user\_id}. Dengan cara ini, operasi baca saldo, evaluasi homomorfik, dan tulis saldo untuk satu akun berlangsung secara serial, sedangkan permintaan dari akun yang berbeda tetap dapat diproses secara paralel.
 
 \section{Siklus Kunci}
-% TODO [Tim Klien & Kriptografi]: Lengkapi siklus pembangkitan, penyimpanan lokal, ekspor/impor arsip kunci di klien.
-% Catatan sisi backend: server hanya menerima params_b64, public_key_b64, dan relin_key_b64 satu kali saat POST /activate,
-% memvalidasinya melalui ServerEvaluator.ValidateArtifacts, lalu menyimpannya permanen di tabel accounts dan menolak penimpaan ulang (HTTP 409).
-\lipsum[16][1-4]
+Siklus hidup kunci dirancang agar kunci rahasia (\texttt{secret.key}) tetap berada di lingkungan klien sejak dibangkitkan hingga dicadangkan atau dipulihkan, sedangkan server hanya menyimpan artefak publik yang terikat permanen pada satu akun. Ringkasan setiap tahap siklus kunci disajikan pada Tabel~\ref{tab:siklus-kunci}.
+
+\begin{table}[H]
+  \centering
+  \caption{Ringkasan tahap siklus hidup kunci CKKS pada klien dan server.}
+  \label{tab:siklus-kunci}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.3cm} >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Tahap} & \textbf{Aktor} & \textbf{Artefak Terlibat} & \textbf{Mekanisme dan Penyimpanan} \\
+    \midrule
+    Pembangkitan & Klien lokal & \texttt{params.bin}, \texttt{secret.key}, \texttt{public.key}, \texttt{relin.key} & Dibangkitkan via \texttt{GenerateKeys(profile)}, lalu disimpan lokal (\texttt{PendingActivation}) di \texttt{ckks-store/accounts} atau \texttt{CLIENT\_DATA\_DIR}. \\
+    Aktivasi & Klien ke Server & \nolinkurl{params_b64}, \nolinkurl{public_key_b64}, \nolinkurl{relin_key_b64} & Dikirim sekali melalui \texttt{POST /activate}; server memvalidasi lewat \texttt{ValidateArtifacts} dan menolak penimpaan ulang (\texttt{409 Conflict}). \\
+    Operasional & Klien dan Server & Kunci publik dan rahasia (klien); artefak publik (server) & Klien mengenkripsi masukan dan mendekripsi keluaran; server mengevaluasi \texttt{EvalTopup}, \texttt{EvalTransact}, dan \texttt{EvalBatchSIMD}. \\
+    Ekspor cadangan & Klien lokal & Arsip ZIP v1 (\texttt{manifest.json} + 4 berkas biner) & Dikemas oleh \texttt{EncodeBackup} untuk disimpan pengguna di media tepercaya terpisah. \\
+    Impor pemulihan & Klien lokal & Arsip ZIP v1 (batas ekstraksi 16 MiB) & Divalidasi oleh \texttt{DecodeBackup} dan uji konsistensi \texttt{crypto.ValidateKeyBundle} sebelum disimpan lokal. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Pada tahap pembangkitan di \texttt{client/internal/services/accounts.go}, klien memilih profil CKKS (\texttt{profile\_a} bawaan atau \texttt{profile\_b}), memanggil \texttt{ClientCrypto.GenerateKeys}, lalu mengenkripsi saldo awal $0{,}0$. Seluruh berkas kunci beserta status \texttt{PendingActivation} disimpan terlebih dahulu ke penyimpanan lokal klien (\texttt{\textasciitilde/.config/ckks-store/accounts} pada Linux, jalur variabel lingkungan \texttt{CLIENT\_DATA\_DIR}, atau volume Docker \texttt{client\_data}) sebelum menghubungi server. Penyimpanan awal ini mencegah kehilangan kunci rahasia apabila terjadi gangguan jaringan atau penghentian proses saat permintaan aktivasi berlangsung.
+
+Pada tahap aktivasi, klien hanya mengirimkan tiga artefak publik (\nolinkurl{params_b64}, \nolinkurl{public_key_b64}, dan \nolinkurl{relin_key_b64}) bersama \nolinkurl{initial_balance_ct_b64} ke \texttt{POST /activate}. Server memvalidasi kelayakan ketiga artefak tersebut melalui \texttt{ServerEvaluator.ValidateArtifacts}, lalu menyimpannya secara permanen pada baris akun di tabel \texttt{accounts} SQLite. Karena \texttt{user\_id} bersifat unik dan menggunakan klausa \texttt{ON CONFLICT(user\_id) DO NOTHING}, pasangan kunci yang sudah aktif tidak dapat ditimpa melalui permintaan aktivasi ulang.
+
+Untuk menjaga persistensi antarsesi atau perpindahan perangkat tanpa membangkitkan kunci baru, klien menyediakan fitur ekspor dan impor cadangan pada \texttt{client/internal/storage/backup.go}. Arsip cadangan berbentuk ZIP versi 1 yang memuat \texttt{manifest.json} (versi arsip, pengenal pustaka \texttt{lattigo/v6.2.0}, \texttt{user\_id}, profil CKKS, dan \textit{ciphertext} saldo awal) serta empat berkas biner mentah Lattigo: \texttt{params.bin}, \texttt{secret.key}, \texttt{public.key}, dan \texttt{relin.key}. Saat impor, \texttt{DecodeBackup} membatasi ukuran ekstraksi maksimum 16 MiB serta menolak berkas duplikat atau tidak dikenal, kemudian \texttt{crypto.ValidateKeyBundle} menjalankan verifikasi kesesuaian parameter terhadap profil dan uji enkripsi, evaluasi \texttt{EvalTransact}, serta dekripsi lokal terhadap nilai uji tetap (tagihan $4$ dan saldo $-2$ dalam toleransi $0{,}01$) sebelum akun dipulihkan.
