@@ -1,9 +1,9 @@
 \chapter{PENGUJIAN DAN ANALISIS}
 
 \section{Konfigurasi dan Prosedur Pengujian}
-Pengujian sisi \textit{backend} dijalankan secara otomatis melalui perintah \texttt{go test -v ./server/...} menggunakan berkas uji \texttt{server/main\_test.go} yang terintegrasi langsung dengan implementasi Lattigo v6 asli (\texttt{crypto.NewClientCrypto} dan \texttt{crypto.NewServerEvaluator}) serta basis data SQLite nyata (\texttt{modernc.org/sqlite}). Pengujian dieksekusi pada lingkungan Linux \texttt{x86\_64} dengan runtime Go \texttt{go1.27.4} (\texttt{linux/amd64}) dan pustaka \texttt{github.com/tuneinsight/lattigo/v6@v6.2.0}. Seluruh 21 fungsi pengujian, termasuk sub-uji validasi dan muatan rusak, lulus dalam waktu sekitar 7,18 detik.
+Pengujian sistem mencakup tiga lapisan, yaitu pengujian integrasi \textit{backend} (\texttt{go test -v ./server/...}), pengujian unit dan batas keamanan modul kriptografi (\texttt{go test -v ./crypto/...}), serta pengujian performa dan akurasi (\texttt{go run ./cmd/bench}). Seluruh pengujian dan pengukuran dijalankan pada lingkungan Linux \texttt{x86\_64} (8 CPU) dengan \textit{runtime} Go \texttt{go1.27.4} (\texttt{linux/amd64}), pustaka FHE \texttt{github.com/tuneinsight/lattigo/v6@v6.2.0}\subcite{lattigo}, dan \textit{driver} SQLite \texttt{modernc.org/sqlite}. Seluruh 21 fungsi pengujian \textit{backend} pada \texttt{server/main\_test.go} lulus dalam waktu sekitar 7,18 detik, sedangkan seluruh pengujian modul \texttt{crypto/} lulus dalam waktu kurang dari 1 detik.
 
-Setiap kasus uji dibungkus menggunakan \textit{fixture} \texttt{testEnv} yang membuat berkas basis data SQLite sementara terisolasi di \texttt{t.TempDir()} agar tidak ada keadaan tersisa antar-pengujian. Katalog produk dan aturan diskon dimuat langsung dari \texttt{config/catalog.json}, sedangkan profil parameter CKKS dimuat dari \texttt{config/ckks\_profiles.json} dengan \texttt{profile\_a} sebagai profil bawaan pengujian fungsional. Permintaan HTTP dikirim langsung ke \textit{router} layanan \texttt{srv.routes()} melalui \texttt{httptest.NewRequest} dan \texttt{httptest.NewRecorder} sambil memeriksa keberadaan \textit{header} \texttt{X-Eval-Time-Ns} pada setiap respons evaluasi. Susunan inisialisasi \textit{fixture} pengujian diperlihatkan pada Kode~\ref{lst:backend-testenv}.
+Setiap kasus uji \textit{backend} dibungkus menggunakan \textit{fixture} \texttt{testEnv} yang membuat berkas basis data SQLite sementara terisolasi di \texttt{t.TempDir()} agar tidak ada keadaan tersisa antarpengujian. Katalog produk dan aturan diskon dimuat langsung dari \texttt{config/catalog.json}, sedangkan profil parameter CKKS dimuat dari \texttt{config/ckks\_profiles.json} dengan \texttt{profile\_a} sebagai profil bawaan pengujian fungsional. Permintaan HTTP dikirim langsung ke \textit{router} layanan \texttt{srv.routes()} melalui \texttt{httptest.NewRequest} dan \texttt{httptest.NewRecorder} sambil memeriksa keberadaan \textit{header} \texttt{X-Eval-Time-Ns} pada setiap respons evaluasi. Susunan inisialisasi \textit{fixture} pengujian diperlihatkan pada Kode~\ref{lst:backend-testenv}.
 
 \begin{lstlisting}[caption={Inisialisasi lingkungan uji terisolasi (\texttt{testEnv}) pada \texttt{server/main\_test.go}.},label={lst:backend-testenv}]
 func newTestEnv(t *testing.T) *testEnv {
@@ -29,11 +29,11 @@ func newTestEnvWithDB(
 }
 \end{lstlisting}
 
-Data katalog acuan yang digunakan pada seluruh skenario pengujian transaksi dan \textit{SIMD batching} terdiri atas empat produk dan empat aturan diskon sebagaimana dirangkum pada Tabel~\ref{tab:data-katalog-uji}. Sebelum pengujian dijalankan, batas toleransi galat aproksimasi numerik pada pengujian integrasi \textit{backend} ditetapkan sebesar $\epsilon = 10^{-2}$ melalui fungsi bantu \texttt{assertNear(t, label, got, want, 1e-2)} untuk membandingkan hasil dekripsi skalar maupun setiap elemen vektor metadata terhadap nilai acuan eksak.
+Data katalog acuan yang digunakan pada seluruh skenario pengujian transaksi, akurasi, dan \textit{SIMD batching} terdiri atas empat produk dan empat aturan diskon sebagaimana dirangkum pada Tabel~\ref{tab:data-katalog-uji}. Sebelum pengujian dijalankan, batas toleransi galat aproksimasi numerik pada pengujian integrasi \textit{backend} ditetapkan sebesar $\epsilon = 10^{-2}$ melalui fungsi bantu \texttt{assertNear(t, label, got, want, 1e-2)} untuk membandingkan hasil dekripsi skalar ataupun setiap elemen vektor metadata terhadap nilai acuan eksak.
 
 \begin{table}[H]
   \centering
-  \caption{Data katalog produk dan aturan diskon (\texttt{config/catalog.json}) yang digunakan dalam pengujian \textit{backend}.}
+  \caption{Data katalog produk dan aturan diskon (\texttt{config/catalog.json}) yang digunakan dalam pengujian.}
   \label{tab:data-katalog-uji}
   \small
   \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.0cm} >{\centering\arraybackslash}p{1.4cm} >{\raggedright\arraybackslash}X >{\raggedleft\arraybackslash}p{2.8cm}}
@@ -53,7 +53,9 @@ Data katalog acuan yang digunakan pada seluruh skenario pengujian transaksi dan 
   \end{tabularx}
 \end{table}
 
-Prosedur pengujian \textit{backend} disusun dalam empat tahap berurutan. Pada tahap pertama, setiap akun uji diaktifkan melalui \texttt{POST /activate} dengan saldo awal terenkripsi $0{,}0$ dan diperiksa ulang melalui \texttt{GET /balance/\{user\_id\}} serta uji penolakan aktivasi ganda (\texttt{409 Conflict}). Pada tahap kedua, skenario fungsional U04 dan U05 menjalankan rangkaian \textit{topup} bulat dan desimal serta pembelian dengan keempat jenis diskon; contoh data masukan dan nilai acuan yang diuji pada U04 serta U05 tercantum pada Tabel~\ref{tab:data-uji-u04-u05}. Pada tahap ketiga, pengujian batas dan masukan tidak sah (U06, U08, dan U10) mengirimkan transaksi melebihi saldo, 38 kasus muatan rusak atau \textit{field} kosong, serta permintaan untuk akun atau katalog tidak terdaftar, lalu memverifikasi bahwa kode HTTP sesuai spesifikasi dan isi tabel SQLite tidak berubah. Pada tahap keempat, suite non-fungsional memverifikasi persistensi lintas penutupan dan pembukaan ulang berkas \texttt{test.db}, isolasi dua akun berkunci berbeda, \textit{rollback} atomik, konkurensi \textit{goroutine} paralel, batas ukuran \textit{body} \texttt{413}, audit skema tanpa \textit{plaintext}, serta kesetaraan \textit{SIMD batching} dengan transaksi individual.
+Prosedur pengujian fungsional disusun dalam empat tahap berurutan. Pada tahap pertama, setiap akun uji diaktifkan melalui \texttt{POST /activate} dengan saldo awal terenkripsi $0{,}0$ dan diperiksa ulang melalui \texttt{GET /balance/\{user\_id\}} serta uji penolakan aktivasi ganda (\texttt{409 Conflict}). Pada tahap kedua, skenario U04 dan U05 menjalankan rangkaian \textit{topup} bulat dan desimal serta pembelian dengan keempat jenis diskon seperti pada Tabel~\ref{tab:data-uji-u04-u05}. Pada tahap ketiga, pengujian batas evaluasi dan masukan tidak sah (U06 sampai U10) memeriksa saldo negatif, kehabisan kedalaman perkalian, 38 kasus muatan rusak atau \textit{field} kosong, pemakaian \textit{relinearization key} dari akun lain, serta permintaan untuk akun atau katalog tidak terdaftar. Pada tahap keempat, pengujian non-fungsional memverifikasi persistensi lintas \textit{restart} SQLite, isolasi multi-akun, \textit{rollback} atomik, konkurensi, batas \textit{body} \texttt{413}, audit skema tanpa \textit{plaintext}, serta fitur bonus \textit{SIMD batching}.
+
+Untuk pengujian performa, program \texttt{cmd/bench} dijalankan terhadap kedua profil (\texttt{profile\_a} dan \texttt{profile\_b}) dengan masukan dan rangkaian operasi identik sebanyak 5 kali pemanasan (\textit{warmup}) diikuti 30 kali pengukuran menggunakan pencatat waktu monotonik Go (\texttt{time.Since}). Persentil ke-95 (P95) dihitung dengan metode \textit{nearest-rank}, yaitu mengambil sampel pada posisi $\lceil 0{,}95 \times n \rceil$ dari data terurut (indeks ke-29 untuk $n = 30$). Pengukuran \textit{end-to-end} dijalankan terhadap layanan server aktif di atas HTTP lokal dan berkas SQLite nyata melalui parameter \texttt{-server-url}.
 
 \begin{table}[H]
   \centering
@@ -74,31 +76,30 @@ Prosedur pengujian \textit{backend} disusun dalam empat tahap berurutan. Pada ta
     \bottomrule
   \end{tabularx}
 \end{table}
-% TODO [Tim Kriptografi & Klien]: Tambahkan konfigurasi perangkat keras benchmark dan prosedur uji klien/E2E.
 
 \section{Hasil Pengujian U01 sampai U10}
-Ringkasan hasil pengujian skenario fungsional, batas evaluasi, serta keandalan layanan \textit{backend} disajikan pada Tabel~\ref{tab:hasil-uji-backend}. Skenario U07 (batas kedalaman perkalian) dan U09 (kunci evaluasi berbeda pada evaluasi terisolasi) diuji pada tingkat modul kriptografi di direktori \texttt{crypto/} untuk dilengkapi pada bagian kriptografi.
+Ringkasan hasil eksekusi seluruh skenario pengujian wajib U01 sampai U10 serta pengujian tambahan keandalan layanan disajikan pada Tabel~\ref{tab:hasil-uji-backend}. Seluruh skenario lulus sesuai ekspektasi spesifikasi.
 
 \begin{table}[H]
   \centering
-  \caption{Ringkasan hasil pengujian fungsional, batas evaluasi, dan keandalan pada layanan \textit{backend}.}
+  \caption{Ringkasan hasil pengujian fungsional, batas evaluasi (U01--U10), dan keandalan layanan.}
   \label{tab:hasil-uji-backend}
   \footnotesize
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{3.8cm}}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.5cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}p{4.0cm}}
     \toprule
-    \textbf{ID / Uji} & \textbf{Skenario Pengujian Backend} & \textbf{Hasil yang Diharapkan} & \textbf{Hasil Aktual (\texttt{server/main\_test.go})} \\
+    \textbf{ID / Uji} & \textbf{Skenario Pengujian} & \textbf{Hasil yang Diharapkan} & \textbf{Hasil Aktual} \\
     \midrule
     U01 & \texttt{POST /activate} dengan enkripsi 0,0 diikuti \nolinkurl{GET /balance/{user_id}}; uji ulang \texttt{POST /activate} pada \texttt{user\_id} sama & Aktivasi \texttt{201 Created}, saldo dekripsi mendekati 0; aktivasi ulang ditolak \texttt{409 Conflict} tanpa menimpa data & LULUS (\nolinkurl{TestU01ActivateAndCheckBalance}, 0,23 dtk) \\
     U02 & Aktivasi, \textit{topup}, dan transaksi lalu tutup SQLite \texttt{Store} serta \textit{instance} server, kemudian buka ulang berkas \texttt{store.db} & Saldo dan seluruh riwayat transaksi tetap dapat diambil dan didekripsi dengan kunci lama & LULUS (\nolinkurl{TestU02PersistenceAcrossRestart}, 0,34 dtk) \\
     U03 & Aktivasi dua akun berbeda dengan pasangan kunci berbeda, jalankan transaksi terpisah pada tiap akun & Saldo dan riwayat tiap akun terisolasi; dekripsi \textit{ciphertext} akun pertama dengan kunci akun kedua gagal memulihkan nilai benar & LULUS (\nolinkurl{TestU03MultiUserIsolation}, 0,57 dtk) \\
-    U04 & \texttt{POST /topup} berulang dengan nominal bulat dan desimal & Saldo hasil dekripsi sesuai penjumlahan acuan dalam batas toleransi numerik CKKS & LULUS (\nolinkurl{TestU04RepeatedTopupIntegerAndDecimal}, 0,30 dtk) \\
+    U04 & \texttt{POST /topup} berulang dengan nominal bulat dan desimal & Saldo hasil dekripsi sesuai penjumlahan acuan dalam toleransi $\epsilon = 10^{-2}$ & LULUS (\nolinkurl{TestU04RepeatedTopupIntegerAndDecimal}, 0,30 dtk) \\
     U05 & \texttt{POST /transact} untuk diskon \texttt{NONE}, \texttt{DISC10}, \texttt{CUT500}, dan \texttt{COMBO10} diikuti \nolinkurl{GET /transactions/{user_id}} & Tagihan, saldo akhir, dan urutan metadata riwayat sesuai acuan & LULUS (\nolinkurl{TestU05TransactDiscountsAndHistory}, 0,62 dtk) \\
     U06 & \texttt{POST /transact} dengan tagihan melebihi saldo tersimpan & Server tetap mengevaluasi pengurangan saldo; klien mendeteksi saldo negatif setelah dekripsi & LULUS (\nolinkurl{TestU06InsufficientBalanceAllowsNegative}, 0,24 dtk) \\
-    U07 & Batas kedalaman perkalian tanpa \textit{bootstrapping} & Dilaporkan pada pengujian modul \texttt{crypto/} & [Dilengkapi tim kriptografi] \\
-    U08 & 20 kasus muatan tidak valid (JSON rusak, \textit{field} asing \nolinkurl{secret_key_b64}, \textit{trailing JSON}, Base64 rusak, \textit{ciphertext} rusak) serta 18 kasus \textit{field} wajib kosong & Server mengembalikan HTTP \texttt{400 Bad Request} tanpa mengubah saldo atau riwayat di SQLite & LULUS (3 suite U08: \textit{invalid payload}, \textit{missing fields}, dan \textit{artifact validation}) \\
-    U09 & Penggunaan \textit{relinearization key} dari pasangan kunci lain & Dilaporkan pada pengujian modul \texttt{crypto/} & [Dilengkapi tim kriptografi] \\
-    U10 & Panggil \texttt{GET /balance}, \texttt{POST /topup}, \texttt{POST /transact}, \texttt{GET /transactions}, \texttt{POST /batch-quote} untuk akun belum aktif serta produk atau diskon tidak dikenal & Server mengembalikan HTTP \texttt{404 Not Found} tanpa mengubah basis data & LULUS (\nolinkurl{TestU10UnactivatedAccountAndUnknownCatalog}, 0,13 dtk) \\
-    Tambahan Backend & \textit{Rollback} atomik saat \texttt{CommitTransaction} gagal, konkurensi \textit{topup} dan transaksi, batas \textit{body} \texttt{413}, \textit{timeout} HTTP, dan audit \textit{zero plaintext leak} & Tidak ada \textit{lost update}, \textit{rollback} utuh, \textit{body} melebihi batas ditolak \texttt{413}, skema dan log bebas \textit{plaintext} sensitif & LULUS (5 suite tambahan: \textit{rollback}, konkurensi, \textit{hardening} HTTP, skema privasi, dan audit \textit{zero plaintext leak}) \\
+    U07 & Perkalian \textit{ciphertext} beruntun ($1{,}5^k$) tanpa \textit{bootstrapping} pada \texttt{profile\_a} dan \texttt{profile\_b} & Lattigo menolak \textit{rescaling} saat level mencapai 0 (tahap ke-3 \texttt{profile\_a}, tahap ke-4 \texttt{profile\_b}) & LULUS (\nolinkurl{TestU07_MultiplicativeDepthExhaustion}, 0,31 dtk) \\
+    U08 & 20 kasus muatan tidak valid (JSON rusak, \textit{field} asing \nolinkurl{secret_key_b64}, Base64/\textit{ciphertext} rusak), 18 kasus \textit{field} kosong, serta uji \textit{bit-flip} koefisien & Format tidak valid ditolak HTTP \texttt{400} tanpa mengubah DB; \textit{bit-flip} koefisien merusak dekripsi tanpa ditolak format & LULUS (3 suite U08 server + \nolinkurl{TestU08_InvalidPayloadsAndCiphertextTampering}) \\
+    U09 & Evaluasi \texttt{EvalTransact} memakai \textit{relinearization key} milik akun lain (Bob pada \textit{ciphertext} Alice) & Evaluasi selesai tetapi dekripsi tidak sesuai acuan ($-651.430{,}88$ vs $22.000$) & LULUS (\nolinkurl{TestU09_MismatchedRelinearizationKey}, 0,13 dtk) \\
+    U10 & Panggil seluruh \textit{endpoint} untuk akun belum aktif serta produk atau diskon tidak dikenal & Server mengembalikan HTTP \texttt{404 Not Found} tanpa mengubah basis data & LULUS (\nolinkurl{TestU10UnactivatedAccountAndUnknownCatalog}, 0,13 dtk) \\
+    Tambahan Backend & \textit{Rollback} atomik, konkurensi \textit{topup}/transaksi, batas \textit{body} \texttt{413}, \textit{timeout} HTTP, dan audit \textit{zero plaintext leak} & Tidak ada \textit{lost update}, \textit{rollback} utuh, \textit{body} melebihi batas ditolak \texttt{413}, skema dan log bebas \textit{plaintext} sensitif & LULUS (5 suite tambahan \textit{backend}) \\
     \bottomrule
   \end{tabularx}
 \end{table}
@@ -108,42 +109,167 @@ Pengujian persistensi pada \texttt{TestU02PersistenceAcrossRestart} memverifikas
 
 Isolasi antarakun ditegakkan baik pada lapisan basis data maupun lapisan layanan. Kolom \texttt{user\_id} menjadi kunci utama pada tabel \texttt{accounts} dengan klausa \texttt{ON CONFLICT(user\_id) DO NOTHING} sehingga permintaan \texttt{POST /activate} ulang untuk akun yang sudah ada selalu ditolak dengan kode \texttt{409 Conflict} tanpa menimpa parameter, kunci publik, \textit{relinearization key}, serta saldo yang tersimpan. Seluruh kueri pembacaan saldo dan riwayat menyaring baris berdasarkan \texttt{user\_id} secara eksplisit, dan pada \texttt{TestU03MultiUserIsolation} terbukti bahwa transaksi dua akun dengan kunci berbeda tidak saling memengaruhi serta \textit{ciphertext} milik satu akun tidak dapat dipulihkan nilainya menggunakan kunci rahasia akun lain.
 
-\subsection{Batas Kedalaman Perkalian}
-% TODO [Tim Kriptografi]: Lengkapi hasil pengujian U07 (batas kedalaman perkalian) dan U09 (relinearization key berbeda).
-\lipsum[27][1-3]
+\subsection{Batas Kedalaman Perkalian dan Kunci Evaluasi Berbeda}
+Skenario U07 diuji melalui \nolinkurl{TestU07_MultiplicativeDepthExhaustion} pada \texttt{crypto/security\_limits\_test.go} dengan mengalikan \textit{ciphertext} bernilai $1{,}5$ secara beruntun ($1{,}5^2, 1{,}5^3, 1{,}5^4, \dots$) melalui \texttt{MulRelinNew} dan \texttt{Rescale} tanpa \textit{bootstrapping}. Hasil pengamatan level, skala, hasil dekripsi, serta titik penolakan pustaka untuk kedua profil dirangkum pada Tabel~\ref{tab:hasil-u07}.
+
+\begin{table}[H]
+  \centering
+  \caption{Catatan level, skala, dan galat pada pengujian batas kedalaman perkalian U07 tanpa \textit{bootstrapping}.}
+  \label{tab:hasil-u07}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.6cm} >{\centering\arraybackslash}p{1.1cm} >{\centering\arraybackslash}p{1.1cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Profil} & \textbf{Tahap} & \textbf{Level} & \textbf{Skala ($\Delta$)} & \textbf{Acuan / Hasil} & \textbf{Galat Absolut / Status} \\
+    \midrule
+    \texttt{profile\_a} & 1 & 1 & $1{,}100 \times 10^{12}$ & $2{,}25000000$ & $2{,}001 \times 10^{-9}$ (lulus) \\
+    \texttt{profile\_a} & 2 & 0 & $1{,}100 \times 10^{12}$ & $3{,}37500000$ & $1{,}165 \times 10^{-9}$ (lulus) \\
+    \texttt{profile\_a} & 3 & 0 & $1{,}209 \times 10^{24}$ & -- & Ditolak \texttt{Rescale}: \textit{input Ciphertext level is too low} \\
+    \midrule
+    \texttt{profile\_b} & 1 & 2 & $3{,}518 \times 10^{13}$ & $2{,}25000000$ & $1{,}170 \times 10^{-10}$ (lulus) \\
+    \texttt{profile\_b} & 2 & 1 & $3{,}518 \times 10^{13}$ & $3{,}37500000$ & $5{,}438 \times 10^{-11}$ (lulus) \\
+    \texttt{profile\_b} & 3 & 0 & $3{,}518 \times 10^{13}$ & $5{,}06250000$ & $3{,}163 \times 10^{-11}$ (lulus) \\
+    \texttt{profile\_b} & 4 & 0 & $1{,}238 \times 10^{27}$ & -- & Ditolak \texttt{Rescale}: \textit{input Ciphertext level is too low} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Hasil pada Tabel~\ref{tab:hasil-u07} mengonfirmasi kapasitas kedalaman perkalian masing-masing profil sesuai rantai modulusnya: \texttt{profile\_a} dengan $\log Q = [55, 40, 40]$ hanya mendukung 2 tingkat perkalian (level turun dari 2 ke 0), sedangkan \texttt{profile\_b} dengan $\log Q = [60, 45, 45, 45]$ mendukung 3 tingkat perkalian (level turun dari 3 ke 0). Pada perkalian berikutnya setelah level 0 tercapai, skala melonjak menjadi $\Delta^2$ dan Lattigo menolak \texttt{Rescale} karena tidak ada lagi modulus prima tersisa untuk pembagian skala.
+
+Pada skenario U09 (\nolinkurl{TestU09_MismatchedRelinearizationKey}), evaluasi \texttt{EvalTransact} dijalankan atas \textit{ciphertext} saldo ($100.000$) dan kuantitas ($2$) milik Alice dengan memasukkan \textit{relinearization key} milik Bob (yang memakai parameter \texttt{profile\_a} sama). Pustaka tidak mengembalikan galat saat evaluasi karena struktur biner \textit{relinearization key} sah terhadap parameter, tetapi dekripsi menggunakan kunci rahasia Alice menghasilkan tagihan $-651.430{,}88$ (acuan $22.000$) dan saldo $643.783{,}60$ (acuan $78.000$). Hal ini membuktikan bahwa ketidaksesuaian kunci evaluasi merusak hasil aritmetika secara diam-diam tanpa selalu memicu pesan kesalahan.
 
 \section{Perbandingan Dua Profil CKKS}
-% TODO [Tim Kriptografi]: Lengkapi galat numerik, latensi median dan P95, serta ukuran artefak.
-% Catatan sisi backend: header X-Eval-Time-Ns pada POST /topup, POST /transact, dan POST /batch-quote
-% menyediakan waktu evaluasi murni server terisolasi dari jaringan dan SQLite.
-\lipsum[28][1-4]
+Pengujian perbandingan dijalankan menggunakan masukan yang sama pada \texttt{profile\_a} ($N = 2^{13}$, $\log Q = [55, 40, 40]$, $\log P = [55]$, $\Delta = 2^{40}$, 4.096 slot) dan \texttt{profile\_b} ($N = 2^{14}$, $\log Q = [60, 45, 45, 45]$, $\log P = [60]$, $\Delta = 2^{45}$, 8.192 slot).
 
 \subsection{Galat Numerik pada Transaksi Berurutan}
-\lipsum[29][1-3]
+Untuk setiap perubahan saldo pada lima rangkaian transaksi berurutan, galat absolut dan galat relatif antara nilai acuan eksak $y$ dan hasil dekripsi $\hat{y}$ (sebelum pembulatan tampilan) dihitung sebagai:
+\[
+e_{\text{abs}} = |y - \hat{y}|, \qquad e_{\text{rel}} = \frac{|y - \hat{y}|}{|y|} \quad (y \neq 0).
+\]
+Ketika $y = 0$, hanya galat absolut yang dicatat sedangkan galat relatif ditandai tidak terdefinisi. Ringkasan hasil pengukuran lima rangkaian transaksi pada kedua profil disajikan pada Tabel~\ref{tab:galat-rangkaian}.
+
+\begin{table}[H]
+  \centering
+  \caption{Ringkasan galat numerik lima rangkaian transaksi berurutan pada \texttt{profile\_a} dan \texttt{profile\_b}.}
+  \label{tab:galat-rangkaian}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.8cm} >{\centering\arraybackslash}p{0.8cm} >{\raggedleft\arraybackslash}p{1.9cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}X}
+    \toprule
+    \textbf{Rangkaian} & \textbf{Op} & \textbf{Saldo Akhir ($y$)} & \textbf{Maks $e_{\text{abs}}$ (\texttt{prof\_a})} & \textbf{Maks $e_{\text{rel}}$ (\texttt{prof\_a})} & \textbf{Maks $e_{\text{abs}}$ (\texttt{prof\_b})} & \textbf{Maks $e_{\text{rel}}$ (\texttt{prof\_b})} \\
+    \midrule
+    \nolinkurl{chain_1_standard} & 5 & $54.400{,}00$ & $5{,}45 \times 10^{-5}$ & $1{,}00 \times 10^{-9}$ & $3{,}99 \times 10^{-6}$ & $7{,}34 \times 10^{-11}$ \\
+    \nolinkurl{chain_2_decimals} & 6 & $-41.399{,}75$ & $4{,}88 \times 10^{-5}$ & $4{,}39 \times 10^{-9}$ & $1{,}41 \times 10^{-6}$ & $7{,}06 \times 10^{-10}$ \\
+    \nolinkurl{chain_3_zero_and_negative} & 5 & $-12.500{,}00$ & $1{,}53 \times 10^{-5}$ & $2{,}78 \times 10^{-9}$ & $1{,}33 \times 10^{-6}$ & $1{,}06 \times 10^{-10}$ \\
+    \nolinkurl{chain_4_interleaved_7ops} & 7 & $36.500{,}00$ & $1{,}86 \times 10^{-4}$ & $3{,}79 \times 10^{-9}$ & $7{,}77 \times 10^{-6}$ & $4{,}15 \times 10^{-10}$ \\
+    \nolinkurl{chain_5_long_8ops} & 8 & $415.501{,}25$ & $8{,}77 \times 10^{-4}$ & $1{,}99 \times 10^{-9}$ & $1{,}52 \times 10^{-5}$ & $3{,}27 \times 10^{-11}$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Pada seluruh langkah di kelima rangkaian, kedua profil mempertahankan galat absolut jauh di bawah toleransi $10^{-2}$ (ketelitian dua angka desimal mata uang). Pada \nolinkurl{chain_3_zero_and_negative} langkah ke-2 saat saldo tepat bernilai $y = 0$, hasil dekripsi adalah $-6{,}41 \times 10^{-6}$ pada \texttt{profile\_a} dan $-8{,}09 \times 10^{-7}$ pada \texttt{profile\_b} (galat relatif tidak terdefinisi). Kenaikan faktor skala dari $\Delta = 2^{40}$ ke $\Delta = 2^{45}$ (selisih 5 bit presisi) membuat galat absolut maksimum \texttt{profile\_b} pada \nolinkurl{chain_5_long_8ops} turun sekitar 58 kali lipat dibandingkan \texttt{profile\_a} ($1{,}52 \times 10^{-5}$ melawan $8{,}77 \times 10^{-4}$).
 
 \subsection{Latensi Median dan P95}
-\lipsum[30][1-3]
+Hasil pengukuran latensi median dan P95 (30 pengulangan setelah 5 pemanasan) untuk pembangkitan kunci, kriptografi klien, evaluasi server terisolasi, evaluasi server beserta serialisasi Base64 (\textit{codec}), serta alur \textit{end-to-end} HTTP dan SQLite ditampilkan pada Tabel~\ref{tab:latensi-profil}.
+
+\begin{table}[H]
+  \centering
+  \caption{Perbandingan latensi median dan P95 (ms) antara \texttt{profile\_a} dan \texttt{profile\_b} ($n = 30$, 5 \textit{warmup}).}
+  \label{tab:latensi-profil}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X >{\raggedleft\arraybackslash}p{1.9cm} >{\raggedleft\arraybackslash}p{1.9cm} >{\raggedleft\arraybackslash}p{1.9cm} >{\raggedleft\arraybackslash}p{1.9cm}}
+    \toprule
+    \textbf{Kategori} & \textbf{Operasi} & \textbf{\texttt{prof\_a} Med} & \textbf{\texttt{prof\_a} P95} & \textbf{\texttt{prof\_b} Med} & \textbf{\texttt{prof\_b} P95} \\
+    \midrule
+    Keygen & \nolinkurl{generate_params_sk_pk_rlk} & 25,79 & 31,38 & 81,40 & 102,26 \\
+    \midrule
+    Kripto klien & \nolinkurl{encrypt_scalar} & 14,41 & 17,43 & 38,43 & 48,90 \\
+    Kripto klien & \nolinkurl{encrypt_vector_meta3} & 13,92 & 18,04 & 37,52 & 51,39 \\
+    Kripto klien & \nolinkurl{decrypt_scalar} & 6,98 & 8,74 & 52,68 & 79,16 \\
+    Kripto klien & \nolinkurl{decrypt_vector_meta3} & 16,95 & 20,45 & 62,48 & 83,53 \\
+    \midrule
+    Eval server & \nolinkurl{eval_topup_pure} & 0,14 & 0,22 & 0,57 & 1,16 \\
+    Eval server & \nolinkurl{eval_topup_with_codec} & 13,03 & 15,18 & 44,28 & 62,11 \\
+    Eval server & \nolinkurl{eval_transact_pure} & 27,20 & 32,18 & 130,19 & 169,40 \\
+    Eval server & \nolinkurl{eval_transact_with_codec} & 40,92 & 46,51 & 175,55 & 244,22 \\
+    \midrule
+    End-to-end & \nolinkurl{topup_e2e} (HTTP + SQLite) & 117,95 & 160,05 & 185,69 & 226,12 \\
+    End-to-end & \nolinkurl{transact_e2e} (HTTP + SQLite) & 140,85 & 218,08 & 328,69 & 394,80 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Peningkatan derajat polinomial dari $N = 8.192$ ke $N = 16.384$ dan penambahan jumlah prima pada rantai modulus menyebabkan biaya komputasi \texttt{profile\_b} naik sekitar 2,7 sampai 4,8 kali pada operasi kriptografi murni (misalnya median \nolinkurl{eval_transact_pure} meningkat dari 27,20 ms menjadi 130,19 ms). Pada operasi \textit{topup}, evaluasi penjumlahan polinomial murni sangat cepat (0,14 ms dan 0,57 ms) sehingga sebagian besar waktu \nolinkurl{topup_e2e} (117,95 ms dan 185,69 ms) didominasi oleh serialisasi Base64, enkripsi/dekripsi klien, transfer HTTP, serta penulisan SQLite WAL. Sebaliknya, pada \nolinkurl{transact_e2e} \texttt{profile\_b} (328,69 ms), porsi evaluasi perkalian homomorfik dan \textit{relinearization} di server menjadi komponen dominan.
 
 \subsection{Ukuran Artefak Biner dan Base64}
-\lipsum[31][1-3]
+Ukuran seluruh artefak hasil serialisasi Lattigo dalam bentuk biner mentah dan string Base64 standar dicatat pada Tabel~\ref{tab:ukuran-artefak}.
+
+\begin{table}[H]
+  \centering
+  \caption{Perbandingan ukuran artefak biner dan Base64 pada \texttt{profile\_a} dan \texttt{profile\_b}.}
+  \label{tab:ukuran-artefak}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X >{\raggedleft\arraybackslash}p{2.3cm} >{\raggedleft\arraybackslash}p{2.4cm} >{\raggedleft\arraybackslash}p{2.3cm} >{\raggedleft\arraybackslash}p{2.4cm}}
+    \toprule
+    \textbf{Artefak} & \textbf{\texttt{prof\_a} Biner (KiB)} & \textbf{\texttt{prof\_a} Base64 (KiB)} & \textbf{\texttt{prof\_b} Biner (KiB)} & \textbf{\texttt{prof\_b} Base64 (KiB)} \\
+    \midrule
+    \texttt{params} & 0,25 & 0,33 & 0,27 & 0,36 \\
+    \texttt{secret\_key} & 256,05 & 341,40 & 640,05 & 853,41 \\
+    \texttt{public\_key} & 512,10 & 682,80 & 1.280,12 & 1.706,82 \\
+    \texttt{relin\_key} & 1.536,34 & 2.048,46 & 5.120,52 & 6.827,36 \\
+    \nolinkurl{ct_balance_fresh} / \nolinkurl{after_topup} & 384,34 & 512,46 & 1.024,36 & 1.365,81 \\
+    \nolinkurl{ct_balance_after_transact} & 128,31 & 171,08 & 512,33 & 683,10 \\
+    \nolinkurl{ct_quantity} / \nolinkurl{ct_metadata} & 384,34 & 512,46 & 1.024,36 & 1.365,81 \\
+    \nolinkurl{ct_bill} / \nolinkurl{ct_simd_bills} & 128,31 & 171,08 & 512,33 & 683,10 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Pengodean Base64 menambah \textit{overhead} ukuran tetap sekitar 33,3\% di atas ukuran biner. Artefak terbesar adalah \texttt{relin\_key} yang mencapai 2,05 MiB Base64 pada \texttt{profile\_a} dan 6,83 MiB Base64 pada \texttt{profile\_b}, sehingga batas \textit{body} HTTP 128 MiB pada server sudah memadai untuk menampung muatan \texttt{POST /activate}. Selain itu, ukuran \textit{ciphertext} saldo dan tagihan menyusut signifikan setelah \texttt{POST /transact} karena dua tahap \textit{rescaling} menjatuhkan dua modulus prima dari rantai $Q$ (pada \texttt{profile\_a} turun dari 384,34 KiB menjadi 128,31 KiB biner, dan pada \texttt{profile\_b} turun dari 1.024,36 KiB menjadi 512,33 KiB biner).
 
 \section{Analisis Keamanan}
 Dari sudut pandang arsitektur \textit{backend}, server tidak dapat membaca saldo, nominal \textit{topup}, kuantitas pembelian, atau nilai tagihan secara langsung karena seluruh nilai tersebut tiba dan tersimpan dalam bentuk \textit{ciphertext} CKKS, sedangkan kunci rahasia tidak pernah dikirim ke server. Meskipun demikian, beberapa metadata tetap terbuka dan dapat diamati oleh server: identitas \texttt{user\_id}, \texttt{product\_id} yang dibeli, \texttt{discount\_code} yang dipakai, jumlah transaksi per akun, serta waktu terjadinya setiap permintaan. Dari metadata terbuka tersebut, server masih dapat menyimpulkan pola frekuensi belanja dan jenis produk yang diminati suatu akun, walaupun kuantitas barang dan total saldo tetap terlindungi.
 
 \subsection{Parameter CKKS dan Kerahasiaan}
-% TODO [Tim Kriptografi & Klien]: Lengkapi pengaruh derajat polinomial, rantai modulus, dan faktor skala terhadap keamanan RLWE serta risiko kebocoran kunci rahasia di klien.
-\lipsum[33][1-3]
+Kedua profil dirancang memenuhi tingkat keamanan 128-bit berdasarkan standar keamanan \textit{Homomorphic Encryption} berbasis RLWE\subcite{albrecht2018}. Pada \texttt{profile\_a}, derajat $N = 2^{13}$ memiliki total bit modulus $\log_2(QP) = 55 + 40 + 40 + 55 = 190 \le 218$ bit. Pada \texttt{profile\_b}, derajat $N = 2^{14}$ memiliki $\log_2(QP) = 60 + 45 + 45 + 45 + 60 = 255 \le 438$ bit. Pemilihan parameter yang menyimpang dari batas tersebut (misalnya memperpanjang rantai modulus tanpa menaikkan $N$) akan menurunkan keamanan RLWE di bawah 128-bit dan membuka peluang serangan reduksi kisi (\textit{lattice reduction}).
+
+Kerahasiaan sistem bergantung sepenuhnya pada perlindungan \texttt{secret.key} di sisi klien. Apabila berkas kunci rahasia atau arsip cadangan ZIP bocor ke pihak luar, atau apabila klien secara keliru mengirimkan konteks yang memuat kunci rahasia ke server, seluruh riwayat transaksi dan saldo terenkripsi yang tersimpan pada basis data SQLite dapat didekripsi seketika. Di sisi server, \texttt{DisallowUnknownFields()} menolak pengiriman \textit{field} asing seperti \texttt{secret\_key\_b64}, tetapi pencegahan kebocoran kunci tetap menjadi tanggung jawab utama lingkungan klien.
 
 \subsection{Aproksimasi dan Pemeriksaan Kecukupan Saldo}
 Sifat komputasi homomorfik CKKS menyebabkan server tidak dapat melakukan perbandingan tanda atau urutan nilai secara langsung atas \textit{ciphertext} tanpa protokol tambahan. Akibatnya, \textit{endpoint} \texttt{POST /transact} selalu mengevaluasi pengurangan saldo meskipun tagihan melampaui saldo tersimpan, sebagaimana diverifikasi pada pengujian U06. Pemeriksaan kecukupan saldo dan batasan rentang nilai hanya dapat dilakukan oleh klien setelah mendekripsi saldo sehingga alur server tidak menjamin pencegahan saldo negatif sebelum transaksi dicatat.
 
+Selain itu, karena CKKS bersifat aproksimatif, setiap nilai uang dan elemen vektor metadata riwayat mengandung galat pembulatan kecil. Klien menerapkan batas magnitudo masukan (500.000 untuk \texttt{profile\_a} dan 5.000.000 untuk \texttt{profile\_b}) agar bilangan bulat pada bagian atas skala tidak meluap ke ruang modulus, serta memulihkan ID numerik riwayat dengan toleransi selisih maksimum $0{,}01$ dari bilangan bulat terdekat. Pembulatan dua angka desimal hanya dilakukan pada lapisan tampilan dan tidak menghilangkan akumulasi galat aproksimasi di dalam \textit{ciphertext}.
+
 \subsection{Integritas, \textit{Replay}, dan \textit{Rollback}}
-Pengujian U08 memperlihatkan perbedaan mendasar antara validasi format dan jaminan integritas kriptografis. Validasi di \texttt{server/handlers.go} dan \texttt{server/service.go} mampu menolak JSON rusak, \textit{field} asing, Base64 cacat, serta objek biner yang gagal dideserialisasi oleh Lattigo dengan kode \texttt{400 Bad Request} tanpa mengubah basis data. Akan tetapi, skema CKKS hanya memberikan kerahasiaan (\textit{confidentiality}) dan bersifat \textit{malleable} karena memang mendukung evaluasi homomorfik. Apabila \textit{ciphertext} diubah pada tingkat \textit{byte} tetapi strukturnya masih sah untuk dimuat oleh pustaka, server tidak dapat mendeteksi manipulasi tersebut secara otomatis. Sebaliknya, server yang bersifat jahat juga dapat mengganti atau memodifikasi \textit{ciphertext} tagihan atau saldo tanpa langsung terdeteksi oleh skema CKKS semata.
+Pengujian U08 memperlihatkan perbedaan mendasar antara validasi format dan jaminan integritas kriptografis. Validasi di \texttt{server/handlers.go} dan \texttt{server/service.go} mampu menolak JSON rusak, \textit{field} asing, Base64 cacat, serta objek biner yang gagal dideserialisasi oleh Lattigo dengan kode \texttt{400 Bad Request} tanpa mengubah basis data. Akan tetapi, pada bagian kedua \nolinkurl{TestU08_InvalidPayloadsAndCiphertextTampering}, pembalikan satu \textit{byte} di tengah koefisien polinomial menghasilkan \textit{ciphertext} yang tetap lolos validasi format biner namun merusak nilai dekripsi. Skema CKKS hanya memberikan kerahasiaan (\textit{confidentiality}) dan bersifat \textit{malleable} karena memang mendukung evaluasi homomorfik. Server yang bersifat jahat dapat mengganti atau memodifikasi \textit{ciphertext} tagihan atau saldo tanpa langsung terdeteksi oleh skema CKKS semata.
 
 Rancangan \textit{backend} saat ini juga belum menangani serangan \textit{replay} ataupun \textit{rollback} secara penuh. Jika permintaan \texttt{POST /topup} atau \texttt{POST /transact} yang sah dikirim ulang oleh pihak perantara atau klien yang mengalami \textit{timeout}, server akan memprosesnya kembali sebagai operasi baru karena belum ada pengenal permintaan unik (\textit{idempotency key}) yang diperiksa pada basis data. Demikian pula, server yang dikompromikan dapat mengembalikan \textit{ciphertext} saldo dari keadaan lama (\textit{rollback}) tanpa diketahui klien. Mitigasi terhadap kedua ancaman tersebut memerlukan penambahan pengenal permintaan unik yang disimpan di server untuk menolak pemrosesan ganda, nomor urut transaksi yang terikat secara kriptografis, serta penyimpanan status tepercaya dan tanda tangan atau MAC pada sisi klien untuk memverifikasi keutuhan dan kebaruan saldo.
 
 \section{Pengujian Fitur Bonus SIMD Batching}
 Fitur bonus evaluasi tagihan paralel berbasis \textit{SIMD batching} diimplementasikan di sisi \textit{backend} melalui \textit{endpoint} \texttt{POST /batch-quote}. Berbeda dengan pengiriman \textit{array ciphertext} terpisah, \textit{endpoint} ini menerima satu \textit{ciphertext} vektor \texttt{quantities\_ct\_b64} yang mengemas kuantitas beberapa item sekaligus dalam slot CKKS berbeda, lalu meneruskannya bersama daftar harga dan aturan diskon ke \texttt{crypto.ServerEvaluator.EvalBatchSIMD}. Evaluasi dilakukan dalam satu pemanggilan homomorfik terhadap satu \textit{ciphertext} vektor tanpa memperbarui saldo akun atau menambah baris pada tabel \texttt{transactions}.
 
-Pengujian \textit{backend} pada \nolinkurl{TestBatchQuoteSIMD}, \nolinkurl{TestBatchQuoteMatchesIndividualTransactAndZeroPadding}, dan \nolinkurl{TestBatchQuoteSlotCapacityOverflowAndErrors} memverifikasi kebenaran implementasi secara menyeluruh. Untuk \textit{batch} berisi 2 item dan 8 item dengan kombinasi diskon berbeda per slot (\texttt{NONE}, \texttt{DISC10}, \texttt{CUT500}, dan \texttt{COMBO10}), hasil dekripsi setiap slot pada \texttt{bills\_ct\_b64} cocok dengan perhitungan transaksi individual menggunakan masukan yang sama, sementara slot sisa di luar jumlah item bernilai mendekati nol sesuai aturan \textit{zero padding}. Pengujian juga memastikan bahwa saldo dan riwayat akun tidak berubah setelah pemanggilan \texttt{POST /batch-quote}, \textit{batch} kosong dan \textit{batch} yang melebihi kapasitas slot ditolak dengan HTTP \texttt{400 Bad Request}, serta akun belum aktif atau produk atau diskon tidak terdaftar ditolak dengan HTTP \texttt{404 Not Found}.
-% TODO [Tim Kriptografi]: Tambahkan tabel perbandingan latensi dan ukuran data SIMD batching vs sekuensial dari benchmarks/simd_comparison.csv.
+Pengujian fungsional \textit{backend} pada \nolinkurl{TestBatchQuoteSIMD}, \nolinkurl{TestBatchQuoteMatchesIndividualTransactAndZeroPadding}, dan \nolinkurl{TestBatchQuoteSlotCapacityOverflowAndErrors} memverifikasi bahwa untuk \textit{batch} berisi 2 item dan 8 item dengan kombinasi diskon berbeda per slot (\texttt{NONE}, \texttt{DISC10}, \texttt{CUT500}, dan \texttt{COMBO10}), hasil dekripsi setiap slot pada \texttt{bills\_ct\_b64} cocok dengan perhitungan transaksi individual, sementara slot sisa di luar jumlah item bernilai mendekati nol sesuai aturan \textit{zero padding}. Pengujian juga memastikan saldo dan riwayat akun tidak berubah, \textit{batch} kosong atau melebihi kapasitas slot ditolak HTTP \texttt{400}, serta akun atau katalog tidak dikenal ditolak HTTP \texttt{404}.
+
+Perbandingan performa evaluasi murni, waktu \textit{end-to-end} HTTP, ukuran \textit{ciphertext} permintaan Base64, dan galat absolut maksimum antara mode \textit{SIMD batching} dan pemrosesan sekuensial satu per satu pada masukan yang sama dirangkum pada Tabel~\ref{tab:simd-comparison}.
+
+\begin{table}[H]
+  \centering
+  \caption{Perbandingan \textit{SIMD batching} melawan pemrosesan sekuensial untuk 2 dan 8 item pada kedua profil.}
+  \label{tab:simd-comparison}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.4cm} >{\centering\arraybackslash}p{0.8cm} >{\raggedright\arraybackslash}p{1.8cm} >{\raggedleft\arraybackslash}p{1.9cm} >{\raggedleft\arraybackslash}p{1.9cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}X}
+    \toprule
+    \textbf{Profil} & \textbf{Item} & \textbf{Mode} & \textbf{Eval Murni Med (ms)} & \textbf{E2E HTTP Med (ms)} & \textbf{Req B64 (KiB)} & \textbf{Maks $e_{\text{abs}}$} \\
+    \midrule
+    \texttt{profile\_a} & 2 & \texttt{simd\_batch} & 26,44 & 78,82 & 512,46 & $8{,}54 \times 10^{-5}$ \\
+    \texttt{profile\_a} & 2 & \texttt{sequential} & 53,87 & 241,95 & 1.024,91 & $5{,}55 \times 10^{-5}$ \\
+    \texttt{profile\_a} & 8 & \texttt{simd\_batch} & 26,07 & 78,58 & 512,46 & $1{,}21 \times 10^{-4}$ \\
+    \texttt{profile\_a} & 8 & \texttt{sequential} & 215,05 & 1.137,06 & 4.099,66 & $2{,}36 \times 10^{-4}$ \\
+    \midrule
+    \texttt{profile\_b} & 2 & \texttt{simd\_batch} & 104,32 & 199,22 & 1.365,81 & $1{,}54 \times 10^{-6}$ \\
+    \texttt{profile\_b} & 2 & \texttt{sequential} & 539,20 & 582,03 & 2.731,63 & $8{,}01 \times 10^{-7}$ \\
+    \texttt{profile\_b} & 8 & \texttt{simd\_batch} & 236,25 & 194,25 & 1.365,81 & $9{,}92 \times 10^{-6}$ \\
+    \texttt{profile\_b} & 8 & \texttt{sequential} & 681,60 & 2.221,39 & 10.926,50 & $2{,}06 \times 10^{-6}$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Pemanfaatan slot vektor SIMD menjaga ukuran muatan permintaan tetap konstan (512,46 KiB pada \texttt{profile\_a} dan 1.365,81 KiB pada \texttt{profile\_b}) baik untuk 2 maupun 8 item, sehingga menghemat ukuran data hingga 8 kali lipat dibandingkan pengiriman sekuensial. Dari sisi waktu \textit{end-to-end} HTTP untuk 8 item, \textit{SIMD batching} mencapai percepatan sekitar 14,5 kali pada \texttt{profile\_a} (78,58 ms melawan 1.137,06 ms) dan 11,4 kali pada \texttt{profile\_b} (194,25 ms melawan 2.221,39 ms), sambil mempertahankan galat numerik maksimum di orde $10^{-4}$ pada \texttt{profile\_a} dan $10^{-6}$ pada \texttt{profile\_b}.
