@@ -78,5 +78,47 @@ Alur serupa diterapkan pada \textit{endpoint} bonus \texttt{BatchQuote} di \text
 Untuk lingkungan kontainer, \texttt{server/Dockerfile} menggunakan pembangunan multi-tahap (\textit{multi-stage build}) berbasis \texttt{golang:1.24-alpine} dengan \texttt{CGO\_ENABLED=0} dan citra akhir \texttt{alpine:3.21} yang ringan. Pada \texttt{docker-compose.yml}, berkas basis data SQLite diarahkan ke \texttt{/data/store.db} yang terpasang pada volume persisten \texttt{backend\_data} sehingga saldo dan riwayat terenkripsi tetap bertahan meskipun kontainer dihentikan atau dibangun ulang.
 
 \section{Simulasi melalui Antarmuka Web}
-% TODO [Tim Klien & Frontend]: Lengkapi implementasi layanan klien lokal Go (:3000) dan simulasi antarmuka web Vue (GUI).
-\lipsum[23][1-4]
+
+Antarmuka web dibangun dengan Vue dan disajikan oleh layanan klien Go pada port \texttt{3000}. Formulir pada peramban mengirim masukan melalui rute \nolinkurl{/local/*}. Klien Go membaca kunci akun dari penyimpanan lokal, mengenkripsi nilai yang diperlukan, lalu menghubungi server toko pada port \texttt{8080}. Server mengevaluasi operasi pada \textit{ciphertext} dan mengembalikan hasilnya kepada klien. Klien Go mendekripsi hasil dengan kunci rahasia akun sebelum meneruskannya ke peramban.
+
+Kedua layanan dapat dijalankan dari direktori utama repositori dengan \texttt{make run}. Simulasi menggunakan akun \texttt{demo-ckks} yang diaktifkan melalui halaman \textit{Accounts} dengan profil \texttt{profile\_a}. Pada saat aktivasi, klien membangkitkan kunci akun dan mengenkripsi saldo awal nol. Kunci yang tersimpan dapat diekspor ke arsip ZIP dan diimpor kembali untuk membuka akun yang sama. Pada halaman \textit{Wallet}, saldo awal tampil sebesar Rp0,00. Setelah nominal Rp100.000,00 dimasukkan melalui formulir isi ulang, server menambah saldo secara homomorfik. Gambar~\ref{fig:client-wallet} memperlihatkan saldo hasil dekripsi dan cuplikan \textit{ciphertext} saldo dalam pengodean Base64.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.96\textwidth]{client_wallet.png}
+  \caption{Halaman \textit{Wallet} setelah pengisian saldo sebesar Rp100.000,00.}
+  \label{fig:client-wallet}
+\end{figure}
+
+Pembelian pada halaman \textit{Shop} menggunakan dua unit \textit{Strawberry Cake} dengan harga Rp12.500,00 per unit dan kode diskon \texttt{COMBO10}. Klien mengirim ID akun, ID produk, dan kode diskon dalam bentuk terbuka. Kuantitas dienkripsi pada slot pertama untuk perhitungan tagihan. Untuk riwayat transaksi, klien membentuk \textit{ciphertext} terpisah dari vektor $[1, 2, 3]$ yang memuat ID numerik produk, kuantitas, dan ID numerik diskon. Contoh struktur JSON permintaan dan respons tersedia pada Lampiran B.
+
+Server mengambil harga dan aturan diskon dari katalog, lalu menghitung tagihan dan menguranginya dari saldo. Nilai pembanding untuk tagihan, dengan potongan persentase 10\% dan potongan tetap Rp500,00, adalah
+\[
+  (12.500 \cdot 2) \cdot (1 - 0{,}10) - 500 = 22.000.
+\]
+Setelah respons didekripsi, halaman \textit{Shop} menampilkan tagihan Rp22.000,00 dan saldo baru Rp78.000,00 seperti pada Gambar~\ref{fig:client-shop}. Kedua nilai hasil dekripsi CKKS ditampilkan dengan dua angka di belakang koma.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.96\textwidth]{client_shop.png}
+  \caption{Pembelian dua unit \textit{Strawberry Cake} dengan diskon \texttt{COMBO10}.}
+  \label{fig:client-shop}
+\end{figure}
+
+Pada halaman \textit{History}, klien mengambil catatan transaksi dari server dan mendekripsi tagihan serta vektor metadata. ID numerik hasil dekripsi dipetakan kembali ke nama produk dan kode diskon dalam katalog. Catatan pada Gambar~\ref{fig:client-history} memuat ID transaksi yang sama dengan hasil pembelian, beserta kuantitas dua unit dan tagihan Rp22.000,00.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.90\textwidth]{client_history.png}
+  \caption{Riwayat pembelian setelah dekripsi tagihan dan metadata oleh klien.}
+  \label{fig:client-history}
+\end{figure}
+
+Operasi SIMD dicoba melalui halaman \textit{Batch Quotes} dengan satu unit \textit{Strawberry Cake} dan satu unit \textit{Matcha Tart}, masing-masing tanpa diskon. Klien menempatkan kedua kuantitas pada dua slot pertama dalam satu \textit{ciphertext}. Setelah hasil evaluasi didekripsi, dua slot tersebut menghasilkan tagihan Rp12.500,00 dan Rp25.000,00 sesuai urutan masukan pada Gambar~\ref{fig:client-batch}. Pemeriksaan ulang menunjukkan saldo tetap Rp78.000,00 dan riwayat hanya memuat pembelian sebelumnya.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.90\textwidth]{client_batch.png}
+  \caption{Dua estimasi tagihan dari satu \textit{ciphertext} hasil evaluasi SIMD.}
+  \label{fig:client-batch}
+\end{figure}
