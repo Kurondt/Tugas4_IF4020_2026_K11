@@ -89,7 +89,7 @@
 
 ### 1. Nama dan Deskripsi Program <a name="nama-dan-deskripsi-program"></a>
 
-**CKKS Encrypted Online Store** adalah implementasi Tugas 4 mata kuliah **IF4020 Kriptografi** di [Institut Teknologi Bandung](https://itb.ac.id) berupa sistem transaksi toko daring berbasis **leveled CKKS** (*Cheon–Kim–Kim–Song*).
+**CKKS Encrypted Online Store** adalah implementasi Tugas 4 mata kuliah **IF4020 Kriptografi** berupa sistem transaksi toko daring berbasis **leveled CKKS** (*Cheon–Kim–Kim–Song*).
 
 Aplikasi dipisahkan menjadi dua proses independen untuk menegakkan batas kepercayaan (*trust boundary*):
 
