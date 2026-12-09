@@ -1,18 +1,121 @@
 \chapter{PENGUJIAN DAN ANALISIS}
 
 \section{Konfigurasi dan Prosedur Pengujian}
-\lipsum[24][1-4]
+Pengujian sisi \textit{backend} dijalankan secara otomatis melalui perintah \texttt{go test -v ./server/...} menggunakan berkas uji \texttt{server/main\_test.go} yang terintegrasi langsung dengan implementasi Lattigo v6 asli (\texttt{crypto.NewClientCrypto} dan \texttt{crypto.NewServerEvaluator}) serta basis data SQLite nyata (\texttt{modernc.org/sqlite}). Pengujian dieksekusi pada lingkungan Linux \texttt{x86\_64} dengan runtime Go \texttt{go1.27.4} (\texttt{linux/amd64}) dan pustaka \texttt{github.com/tuneinsight/lattigo/v6@v6.2.0}. Seluruh 21 fungsi pengujian, termasuk sub-uji validasi dan muatan rusak, lulus dalam waktu sekitar 7,18 detik.
+
+Setiap kasus uji dibungkus menggunakan \textit{fixture} \texttt{testEnv} yang membuat berkas basis data SQLite sementara terisolasi di \texttt{t.TempDir()} agar tidak ada keadaan tersisa antar-pengujian. Katalog produk dan aturan diskon dimuat langsung dari \texttt{config/catalog.json}, sedangkan profil parameter CKKS dimuat dari \texttt{config/ckks\_profiles.json} dengan \texttt{profile\_a} sebagai profil bawaan pengujian fungsional. Permintaan HTTP dikirim langsung ke \textit{router} layanan \texttt{srv.routes()} melalui \texttt{httptest.NewRequest} dan \texttt{httptest.NewRecorder} sambil memeriksa keberadaan \textit{header} \texttt{X-Eval-Time-Ns} pada setiap respons evaluasi. Susunan inisialisasi \textit{fixture} pengujian diperlihatkan pada Kode~\ref{lst:backend-testenv}.
+
+\begin{lstlisting}[caption={Inisialisasi lingkungan uji terisolasi (\texttt{testEnv}) pada \texttt{server/main\_test.go}.},label={lst:backend-testenv}]
+func newTestEnv(t *testing.T) *testEnv {
+    t.Helper()
+    dbPath := filepath.Join(t.TempDir(), "test.db")
+    return newTestEnvWithDB(t, dbPath, crypto.NewServerEvaluator())
+}
+
+func newTestEnvWithDB(
+    t *testing.T, dbPath string, eval crypto.ServerEvaluator,
+) *testEnv {
+    t.Helper()
+    catalog, err := LoadCatalog("../config/catalog.json")
+    store, err := NewStore(dbPath)
+    t.Cleanup(func() { _ = store.Close() })
+    svc := NewStoreService(eval, store, catalog)
+    srv := NewServer(svc)
+    return &testEnv{
+        svc: svc, server: srv, handler: srv.routes(),
+        store: store, catalog: catalog,
+        client: crypto.NewClientCrypto(), dbPath: dbPath,
+    }
+}
+\end{lstlisting}
+
+Data katalog acuan yang digunakan pada seluruh skenario pengujian transaksi dan \textit{SIMD batching} terdiri atas empat produk dan empat aturan diskon sebagaimana dirangkum pada Tabel~\ref{tab:data-katalog-uji}. Sebelum pengujian dijalankan, batas toleransi galat aproksimasi numerik pada pengujian integrasi \textit{backend} ditetapkan sebesar $\epsilon = 10^{-2}$ melalui fungsi bantu \texttt{assertNear(t, label, got, want, 1e-2)} untuk membandingkan hasil dekripsi skalar maupun setiap elemen vektor metadata terhadap nilai acuan eksak.
+
+\begin{table}[H]
+  \centering
+  \caption{Data katalog produk dan aturan diskon (\texttt{config/catalog.json}) yang digunakan dalam pengujian \textit{backend}.}
+  \label{tab:data-katalog-uji}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.0cm} >{\centering\arraybackslash}p{1.4cm} >{\raggedright\arraybackslash}X >{\raggedleft\arraybackslash}p{2.8cm}}
+    \toprule
+    \textbf{Kode} & \textbf{\texttt{num\_id}} & \textbf{Nama Produk / Keterangan Diskon} & \textbf{Nilai Acuan} \\
+    \midrule
+    \texttt{PRD-001} & 1 & Strawberry Cake & Rp12.500,00 \\
+    \texttt{PRD-002} & 2 & Matcha Tart & Rp25.000,00 \\
+    \texttt{PRD-003} & 3 & Espresso Blend & Rp18.000,00 \\
+    \texttt{PRD-004} & 4 & Croissant Box & Rp45.000,00 \\
+    \midrule
+    \texttt{NONE} & 0 & Tanpa diskon (juga untuk kode kosong \texttt{""}) & $d = 0{,}0$, $k = 0$ \\
+    \texttt{DISC10} & 1 & Diskon persentase 10\% & $d = 0{,}1$, $k = 0$ \\
+    \texttt{CUT500} & 2 & Potongan tetap Rp500 & $d = 0{,}0$, $k = 500$ \\
+    \texttt{COMBO10} & 3 & Kombinasi diskon 10\% dan potongan tetap Rp500 & $d = 0{,}1$, $k = 500$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Prosedur pengujian \textit{backend} disusun dalam empat tahap berurutan. Pada tahap pertama, setiap akun uji diaktifkan melalui \texttt{POST /activate} dengan saldo awal terenkripsi $0{,}0$ dan diperiksa ulang melalui \texttt{GET /balance/\{user\_id\}} serta uji penolakan aktivasi ganda (\texttt{409 Conflict}). Pada tahap kedua, skenario fungsional U04 dan U05 menjalankan rangkaian \textit{topup} bulat dan desimal serta pembelian dengan keempat jenis diskon; contoh data masukan dan nilai acuan yang diuji pada U04 serta U05 tercantum pada Tabel~\ref{tab:data-uji-u04-u05}. Pada tahap ketiga, pengujian batas dan masukan tidak sah (U06, U08, dan U10) mengirimkan transaksi melebihi saldo, 38 kasus muatan rusak atau \textit{field} kosong, serta permintaan untuk akun atau katalog tidak terdaftar, lalu memverifikasi bahwa kode HTTP sesuai spesifikasi dan isi tabel SQLite tidak berubah. Pada tahap keempat, suite non-fungsional memverifikasi persistensi lintas penutupan dan pembukaan ulang berkas \texttt{test.db}, isolasi dua akun berkunci berbeda, \textit{rollback} atomik, konkurensi \textit{goroutine} paralel, batas ukuran \textit{body} \texttt{413}, audit skema tanpa \textit{plaintext}, serta kesetaraan \textit{SIMD batching} dengan transaksi individual.
+
+\begin{table}[H]
+  \centering
+  \caption{Contoh rangkaian data masukan dan nilai acuan pada skenario U04 (\textit{topup} berulang) dan U05 (transaksi diskon serta riwayat).}
+  \label{tab:data-uji-u04-u05}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.2cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.0cm} >{\raggedleft\arraybackslash}p{2.3cm} >{\raggedleft\arraybackslash}p{2.5cm}}
+    \toprule
+    \textbf{Uji} & \textbf{Langkah dan Masukan} & \textbf{Vektor Metadata} & \textbf{Tagihan Acuan} & \textbf{Saldo Acuan} \\
+    \midrule
+    U04 & \texttt{POST /topup} berturut-turut: 10.000; 250,50; 99,25; 0,25 & -- & -- & 10.350,00 \\
+    \midrule
+    U05-0 & \texttt{POST /topup} awal sebesar 200.000 & -- & -- & 200.000,00 \\
+    U05-1 & \texttt{PRD-001}, \texttt{NONE}, $q = 2$ & $[1, 2, 0]$ & 25.000,00 & 175.000,00 \\
+    U05-2 & \texttt{PRD-002}, \texttt{DISC10}, $q = 1$ & $[2, 1, 1]$ & 22.500,00 & 152.500,00 \\
+    U05-3 & \texttt{PRD-003}, \texttt{CUT500}, $q = 2$ & $[3, 2, 2]$ & 35.500,00 & 117.000,00 \\
+    U05-4 & \texttt{PRD-001}, \texttt{COMBO10}, $q = 2$ & $[1, 2, 3]$ & 22.000,00 & 95.000,00 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+% TODO [Tim Kriptografi & Klien]: Tambahkan konfigurasi perangkat keras benchmark dan prosedur uji klien/E2E.
 
 \section{Hasil Pengujian U01 sampai U10}
-\lipsum[25][1-4]
+Ringkasan hasil pengujian skenario fungsional, batas evaluasi, serta keandalan layanan \textit{backend} disajikan pada Tabel~\ref{tab:hasil-uji-backend}. Skenario U07 (batas kedalaman perkalian) dan U09 (kunci evaluasi berbeda pada evaluasi terisolasi) diuji pada tingkat modul kriptografi di direktori \texttt{crypto/} untuk dilengkapi pada bagian kriptografi.
+
+\begin{table}[H]
+  \centering
+  \caption{Ringkasan hasil pengujian fungsional, batas evaluasi, dan keandalan pada layanan \textit{backend}.}
+  \label{tab:hasil-uji-backend}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}p{3.8cm}}
+    \toprule
+    \textbf{ID / Uji} & \textbf{Skenario Pengujian Backend} & \textbf{Hasil yang Diharapkan} & \textbf{Hasil Aktual (\texttt{server/main\_test.go})} \\
+    \midrule
+    U01 & \texttt{POST /activate} dengan enkripsi 0,0 diikuti \nolinkurl{GET /balance/{user_id}}; uji ulang \texttt{POST /activate} pada \texttt{user\_id} sama & Aktivasi \texttt{201 Created}, saldo dekripsi mendekati 0; aktivasi ulang ditolak \texttt{409 Conflict} tanpa menimpa data & LULUS (\nolinkurl{TestU01ActivateAndCheckBalance}, 0,23 dtk) \\
+    U02 & Aktivasi, \textit{topup}, dan transaksi lalu tutup SQLite \texttt{Store} serta \textit{instance} server, kemudian buka ulang berkas \texttt{store.db} & Saldo dan seluruh riwayat transaksi tetap dapat diambil dan didekripsi dengan kunci lama & LULUS (\nolinkurl{TestU02PersistenceAcrossRestart}, 0,34 dtk) \\
+    U03 & Aktivasi dua akun berbeda dengan pasangan kunci berbeda, jalankan transaksi terpisah pada tiap akun & Saldo dan riwayat tiap akun terisolasi; dekripsi \textit{ciphertext} akun pertama dengan kunci akun kedua gagal memulihkan nilai benar & LULUS (\nolinkurl{TestU03MultiUserIsolation}, 0,57 dtk) \\
+    U04 & \texttt{POST /topup} berulang dengan nominal bulat dan desimal & Saldo hasil dekripsi sesuai penjumlahan acuan dalam batas toleransi numerik CKKS & LULUS (\nolinkurl{TestU04RepeatedTopupIntegerAndDecimal}, 0,30 dtk) \\
+    U05 & \texttt{POST /transact} untuk diskon \texttt{NONE}, \texttt{DISC10}, \texttt{CUT500}, dan \texttt{COMBO10} diikuti \nolinkurl{GET /transactions/{user_id}} & Tagihan, saldo akhir, dan urutan metadata riwayat sesuai acuan & LULUS (\nolinkurl{TestU05TransactDiscountsAndHistory}, 0,62 dtk) \\
+    U06 & \texttt{POST /transact} dengan tagihan melebihi saldo tersimpan & Server tetap mengevaluasi pengurangan saldo; klien mendeteksi saldo negatif setelah dekripsi & LULUS (\nolinkurl{TestU06InsufficientBalanceAllowsNegative}, 0,24 dtk) \\
+    U07 & Batas kedalaman perkalian tanpa \textit{bootstrapping} & Dilaporkan pada pengujian modul \texttt{crypto/} & [Dilengkapi tim kriptografi] \\
+    U08 & 20 kasus muatan tidak valid (JSON rusak, \textit{field} asing \nolinkurl{secret_key_b64}, \textit{trailing JSON}, Base64 rusak, \textit{ciphertext} rusak) serta 18 kasus \textit{field} wajib kosong & Server mengembalikan HTTP \texttt{400 Bad Request} tanpa mengubah saldo atau riwayat di SQLite & LULUS (3 suite U08: \textit{invalid payload}, \textit{missing fields}, dan \textit{artifact validation}) \\
+    U09 & Penggunaan \textit{relinearization key} dari pasangan kunci lain & Dilaporkan pada pengujian modul \texttt{crypto/} & [Dilengkapi tim kriptografi] \\
+    U10 & Panggil \texttt{GET /balance}, \texttt{POST /topup}, \texttt{POST /transact}, \texttt{GET /transactions}, \texttt{POST /batch-quote} untuk akun belum aktif serta produk atau diskon tidak dikenal & Server mengembalikan HTTP \texttt{404 Not Found} tanpa mengubah basis data & LULUS (\nolinkurl{TestU10UnactivatedAccountAndUnknownCatalog}, 0,13 dtk) \\
+    Tambahan Backend & \textit{Rollback} atomik saat \texttt{CommitTransaction} gagal, konkurensi \textit{topup} dan transaksi, batas \textit{body} \texttt{413}, \textit{timeout} HTTP, dan audit \textit{zero plaintext leak} & Tidak ada \textit{lost update}, \textit{rollback} utuh, \textit{body} melebihi batas ditolak \texttt{413}, skema dan log bebas \textit{plaintext} sensitif & LULUS (5 suite tambahan: \textit{rollback}, konkurensi, \textit{hardening} HTTP, skema privasi, dan audit \textit{zero plaintext leak}) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
 
 \subsection{Persistensi dan Isolasi Akun}
-\lipsum[26][1-3]
+Pengujian persistensi pada \texttt{TestU02PersistenceAcrossRestart} memverifikasi bahwa data akun dan riwayat transaksi tidak bergantung pada memori proses server. Setelah server menyelesaikan rangkaian aktivasi, \textit{topup}, dan transaksi ke berkas SQLite sementara pada disk, koneksi basis data ditutup sepenuhnya dan \textit{instance} \texttt{Store} serta \texttt{Server} baru dibuka kembali menunjuk berkas yang sama. Hasil pengambilan \texttt{GET /balance/\{user\_id\}} dan \texttt{GET /transactions/\{user\_id\}} tetap mengembalikan \textit{ciphertext} identik yang dapat didekripsi secara akurat menggunakan kunci lama di klien.
+
+Isolasi antarakun ditegakkan baik pada lapisan basis data maupun lapisan layanan. Kolom \texttt{user\_id} menjadi kunci utama pada tabel \texttt{accounts} dengan klausa \texttt{ON CONFLICT(user\_id) DO NOTHING} sehingga permintaan \texttt{POST /activate} ulang untuk akun yang sudah ada selalu ditolak dengan kode \texttt{409 Conflict} tanpa menimpa parameter, kunci publik, \textit{relinearization key}, serta saldo yang tersimpan. Seluruh kueri pembacaan saldo dan riwayat menyaring baris berdasarkan \texttt{user\_id} secara eksplisit, dan pada \texttt{TestU03MultiUserIsolation} terbukti bahwa transaksi dua akun dengan kunci berbeda tidak saling memengaruhi serta \textit{ciphertext} milik satu akun tidak dapat dipulihkan nilainya menggunakan kunci rahasia akun lain.
 
 \subsection{Batas Kedalaman Perkalian}
+% TODO [Tim Kriptografi]: Lengkapi hasil pengujian U07 (batas kedalaman perkalian) dan U09 (relinearization key berbeda).
 \lipsum[27][1-3]
 
 \section{Perbandingan Dua Profil CKKS}
+% TODO [Tim Kriptografi]: Lengkapi galat numerik, latensi median dan P95, serta ukuran artefak.
+% Catatan sisi backend: header X-Eval-Time-Ns pada POST /topup, POST /transact, dan POST /batch-quote
+% menyediakan waktu evaluasi murni server terisolasi dari jaringan dan SQLite.
 \lipsum[28][1-4]
 
 \subsection{Galat Numerik pada Transaksi Berurutan}
@@ -25,16 +128,22 @@
 \lipsum[31][1-3]
 
 \section{Analisis Keamanan}
-% Bahas keterbatasan rancangan sesuai Bagian 2.5 pedoman Tugas 4.
-\lipsum[32][1-4]
+Dari sudut pandang arsitektur \textit{backend}, server tidak dapat membaca saldo, nominal \textit{topup}, kuantitas pembelian, atau nilai tagihan secara langsung karena seluruh nilai tersebut tiba dan tersimpan dalam bentuk \textit{ciphertext} CKKS, sedangkan kunci rahasia tidak pernah dikirim ke server. Meskipun demikian, beberapa metadata tetap terbuka dan dapat diamati oleh server: identitas \texttt{user\_id}, \texttt{product\_id} yang dibeli, \texttt{discount\_code} yang dipakai, jumlah transaksi per akun, serta waktu terjadinya setiap permintaan. Dari metadata terbuka tersebut, server masih dapat menyimpulkan pola frekuensi belanja dan jenis produk yang diminati suatu akun, walaupun kuantitas barang dan total saldo tetap terlindungi.
 
 \subsection{Parameter CKKS dan Kerahasiaan}
+% TODO [Tim Kriptografi & Klien]: Lengkapi pengaruh derajat polinomial, rantai modulus, dan faktor skala terhadap keamanan RLWE serta risiko kebocoran kunci rahasia di klien.
 \lipsum[33][1-3]
 
 \subsection{Aproksimasi dan Pemeriksaan Kecukupan Saldo}
-\lipsum[34][1-3]
+Sifat komputasi homomorfik CKKS menyebabkan server tidak dapat melakukan perbandingan tanda atau urutan nilai secara langsung atas \textit{ciphertext} tanpa protokol tambahan. Akibatnya, \textit{endpoint} \texttt{POST /transact} selalu mengevaluasi pengurangan saldo meskipun tagihan melampaui saldo tersimpan, sebagaimana diverifikasi pada pengujian U06. Pemeriksaan kecukupan saldo dan batasan rentang nilai hanya dapat dilakukan oleh klien setelah mendekripsi saldo sehingga alur server tidak menjamin pencegahan saldo negatif sebelum transaksi dicatat.
 
 \subsection{Integritas, \textit{Replay}, dan \textit{Rollback}}
-\lipsum[35][2-4]
+Pengujian U08 memperlihatkan perbedaan mendasar antara validasi format dan jaminan integritas kriptografis. Validasi di \texttt{server/handlers.go} dan \texttt{server/service.go} mampu menolak JSON rusak, \textit{field} asing, Base64 cacat, serta objek biner yang gagal dideserialisasi oleh Lattigo dengan kode \texttt{400 Bad Request} tanpa mengubah basis data. Akan tetapi, skema CKKS hanya memberikan kerahasiaan (\textit{confidentiality}) dan bersifat \textit{malleable} karena memang mendukung evaluasi homomorfik. Apabila \textit{ciphertext} diubah pada tingkat \textit{byte} tetapi strukturnya masih sah untuk dimuat oleh pustaka, server tidak dapat mendeteksi manipulasi tersebut secara otomatis. Sebaliknya, server yang bersifat jahat juga dapat mengganti atau memodifikasi \textit{ciphertext} tagihan atau saldo tanpa langsung terdeteksi oleh skema CKKS semata.
 
-% Tambahkan bagian pengujian fitur bonus jika dikerjakan.
+Rancangan \textit{backend} saat ini juga belum menangani serangan \textit{replay} ataupun \textit{rollback} secara penuh. Jika permintaan \texttt{POST /topup} atau \texttt{POST /transact} yang sah dikirim ulang oleh pihak perantara atau klien yang mengalami \textit{timeout}, server akan memprosesnya kembali sebagai operasi baru karena belum ada pengenal permintaan unik (\textit{idempotency key}) yang diperiksa pada basis data. Demikian pula, server yang dikompromikan dapat mengembalikan \textit{ciphertext} saldo dari keadaan lama (\textit{rollback}) tanpa diketahui klien. Mitigasi terhadap kedua ancaman tersebut memerlukan penambahan pengenal permintaan unik yang disimpan di server untuk menolak pemrosesan ganda, nomor urut transaksi yang terikat secara kriptografis, serta penyimpanan status tepercaya dan tanda tangan atau MAC pada sisi klien untuk memverifikasi keutuhan dan kebaruan saldo.
+
+\section{Pengujian Fitur Bonus SIMD Batching}
+Fitur bonus evaluasi tagihan paralel berbasis \textit{SIMD batching} diimplementasikan di sisi \textit{backend} melalui \textit{endpoint} \texttt{POST /batch-quote}. Berbeda dengan pengiriman \textit{array ciphertext} terpisah, \textit{endpoint} ini menerima satu \textit{ciphertext} vektor \texttt{quantities\_ct\_b64} yang mengemas kuantitas beberapa item sekaligus dalam slot CKKS berbeda, lalu meneruskannya bersama daftar harga dan aturan diskon ke \texttt{crypto.ServerEvaluator.EvalBatchSIMD}. Evaluasi dilakukan dalam satu pemanggilan homomorfik terhadap satu \textit{ciphertext} vektor tanpa memperbarui saldo akun atau menambah baris pada tabel \texttt{transactions}.
+
+Pengujian \textit{backend} pada \nolinkurl{TestBatchQuoteSIMD}, \nolinkurl{TestBatchQuoteMatchesIndividualTransactAndZeroPadding}, dan \nolinkurl{TestBatchQuoteSlotCapacityOverflowAndErrors} memverifikasi kebenaran implementasi secara menyeluruh. Untuk \textit{batch} berisi 2 item dan 8 item dengan kombinasi diskon berbeda per slot (\texttt{NONE}, \texttt{DISC10}, \texttt{CUT500}, dan \texttt{COMBO10}), hasil dekripsi setiap slot pada \texttt{bills\_ct\_b64} cocok dengan perhitungan transaksi individual menggunakan masukan yang sama, sementara slot sisa di luar jumlah item bernilai mendekati nol sesuai aturan \textit{zero padding}. Pengujian juga memastikan bahwa saldo dan riwayat akun tidak berubah setelah pemanggilan \texttt{POST /batch-quote}, \textit{batch} kosong dan \textit{batch} yang melebihi kapasitas slot ditolak dengan HTTP \texttt{400 Bad Request}, serta akun belum aktif atau produk atau diskon tidak terdaftar ditolak dengan HTTP \texttt{404 Not Found}.
+% TODO [Tim Kriptografi]: Tambahkan tabel perbandingan latensi dan ukuran data SIMD batching vs sekuensial dari benchmarks/simd_comparison.csv.

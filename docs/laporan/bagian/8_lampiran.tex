@@ -8,13 +8,53 @@
 }
 
 \BagianLampiran{Pranala Repositori dan Video Demo}
-\lipsum[38][1-3]
+% TODO [Seluruh Kelompok]: Isi pranala repositori GitHub dan video demo program (jika ada).
+\lipsum[38][1-2]
 
 \BagianLampiran{Perintah Pengujian}
-\lipsum[39][1-3]
+Perintah berikut digunakan untuk menjalankan seluruh pengujian unit dan integrasi layanan \textit{backend} (mencakup U01 sampai U06, U08, U10, persistensi SQLite, isolasi akun, konkurensi, \textit{rollback} atomik, \textit{hardening} HTTP, audit \textit{zero plaintext leak}, serta fitur bonus \textit{SIMD batching}):
+
+\begin{lstlisting}[language=bash,caption={Perintah pengujian layanan \textit{backend}.}]
+go test -v ./server/...
+\end{lstlisting}
+
+Contoh muatan JSON permintaan dan respons \texttt{POST /transact} berikut memperlihatkan bahwa kuantitas, metadata riwayat, tagihan, dan saldo dikirim sepenuhnya dalam bentuk \textit{ciphertext} berkode Base64 (dipotong untuk ringkasan tampilan):
+
+\begin{lstlisting}[caption={Contoh muatan JSON permintaan dan respons terenkripsi pada \texttt{POST /transact}.}]
+Request POST /transact:
+{
+  "user_id": "alice",
+  "product_id": "PRD-001",
+  "discount_code": "COMBO10",
+  "quantity_ct_b64": "<base64 ciphertext CKKS 524.756 byte pada profile_a>",
+  "metadata_ct_b64": "<base64 ciphertext vektor [1, q, 3] 524.756 byte>"
+}
+
+Response 200 OK (Header: X-Eval-Time-Ns: 28813000):
+{
+  "transaction_id": "tx-9f3a1c8e2b4d0715",
+  "bill_ct_b64": "<base64 ciphertext tagihan 175.188 byte pada profile_a>",
+  "balance_ct_b64": "<base64 ciphertext saldo baru 175.188 byte pada profile_a>"
+}
+\end{lstlisting}
 
 \BagianLampiran{Tabel Hasil Lengkap dan Data Mentah}
-\lipsum[40][1-3]
+% TODO [Tim Kriptografi]: Tambahkan tabel hasil lengkap dan data mentah benchmark dari folder benchmarks/.
+\lipsum[40][1-2]
 
 \BagianLampiran{Pembagian Tugas Anggota}
-\lipsum[41][1-3]
+\begin{table}[H]
+  \centering
+  \caption{Pembagian tugas masing-masing anggota kelompok.}
+  \label{tab:pembagian-tugas}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{NIM} & \textbf{Nama} & \textbf{Peran dan Cakupan Tugas} \\
+    \midrule
+    13523011 & Mochammad Ra'if Alkautsar & Layanan klien lokal Go (\texttt{:3000}), manajemen penyimpanan serta ekspor dan impor arsip kunci, antarmuka web (Vue.js), pengujian E2E klien, dan penyusunan laporan bagian klien. \\
+    13523028 & Muhammad Aditya Rahmadeni & Layanan \textit{backend} Store REST API (\texttt{:8080}), validasi dan \textit{hardening} HTTP, penyimpanan persisten SQLite WAL, transaksi atomik dan penguncian konkurensi, \textit{endpoint} bonus \textit{SIMD batching} (\texttt{POST /batch-quote}), pengujian integrasi \textit{backend}, dan penyusunan laporan bagian \textit{backend}. \\
+    13523085 & Muhammad Jibril Ibrahim & Implementasi modul kriptografi CKKS menggunakan Lattigo v6, perancangan dua profil parameter, evaluasi homomorfik dan SIMD, suite pengujian akurasi serta \textit{benchmark}, dan penyusunan laporan bagian kriptografi. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}

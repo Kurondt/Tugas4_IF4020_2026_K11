@@ -1,26 +1,95 @@
 \chapter{PERANCANGAN SISTEM}
 
 \section{Arsitektur Klien dan Server}
-% Sertakan diagram arsitektur dan aliran data.
-\lipsum[9][1-4]
+Sistem transaksi toko daring dirancang dengan arsitektur dua proses terpisah yang berkomunikasi melalui HTTP JSON. Proses klien berjalan secara lokal pada \textit{port} \texttt{3000} untuk membangkitkan kunci, melakukan enkripsi masukan, mendekripsi keluaran, serta menyajikan antarmuka web. Proses server toko daring berjalan terpisah pada \textit{port} \texttt{8080} sebagai layanan \textit{backend} yang mengelola katalog, mengevaluasi operasi homomorfik atas \textit{ciphertext}, dan menyimpan status akun secara persisten di basis data SQLite.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{backend_arch.png}
+  \caption{Arsitektur layanan \textit{backend}, pembagian lapisan komponen, dan batas kepercayaan klien dengan server.}
+  \label{fig:backend-arch}
+\end{figure}
 
 \subsection{Pembagian Tanggung Jawab}
-\lipsum[10][1-3]
+Di dalam proses server, tanggung jawab dipisah ke dalam empat komponen utama seperti ditunjukkan pada Gambar~\ref{fig:backend-arch}. Lapisan HTTP pada \texttt{server/handlers.go} bertugas melakukan penguraian JSON ketat, pembatasan ukuran muatan, serta pemetaan galat ke kode status HTTP. Lapisan layanan pada \texttt{server/service.go} menjalankan validasi aturan bisnis, penguncian konkurensi per akun, dan orkestrasi pemanggilan evaluator kriptografi. Modul katalog dapat dibaca pada \texttt{server/catalog.go} memuat daftar produk serta aturan diskon dari \texttt{config/catalog.json}, sedangkan lapisan penyimpanan pada \texttt{server/db.go} mengelola transaksi baca dan tulis pada basis data SQLite.
 
 \subsection{Batas Kepercayaan dan Klasifikasi Data}
-\lipsum[11][1-3]
+Batas kepercayaan sistem menempatkan seluruh operasi kunci rahasia di sisi klien, sedangkan server diperlakukan sebagai pihak yang jujur tetapi ingin tahu (\textit{honest-but-curious}). Server hanya menerima artefak kriptografi publik berupa parameter CKKS, kunci publik, dan \textit{relinearization key} saat aktivasi akun. Pada kode \textit{backend}, antarmuka \texttt{crypto.ServerEvaluator} tidak memiliki parameter kunci rahasia atau metode dekripsi sehingga batas kepercayaan ditegakkan langsung pada tingkat kontrak program.
+
+Pemisahan data terbuka dan sensitif menentukan informasi apa saja yang dapat dilihat server saat melayani permintaan. Server tetap membutuhkan pengenal akun, kode produk, dan kode diskon secara terbuka agar dapat mengambil parameter evaluasi, membaca harga dari katalog, serta menentukan aturan potongan yang sesuai. Sebaliknya, saldo awal, nominal isi ulang, kuantitas pembelian, tagihan transaksi, dan vektor metadata riwayat dikirim serta disimpan sepenuhnya sebagai \textit{ciphertext} CKKS berkode Base64 standar\subcite{rfc4648} seperti dirangkum pada Tabel~\ref{tab:klasifikasi-data}.
+
+\begin{table}[H]
+  \centering
+  \caption{Klasifikasi data terbuka, artefak publik, dan data sensitif pada sisi \textit{backend}.}
+  \label{tab:klasifikasi-data}
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.9cm} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.6cm}}
+    \toprule
+    \textbf{Jenis Data} & \textbf{Klasifikasi} & \textbf{Bentuk pada Server} & \textbf{Lokasi Penyimpanan} \\
+    \midrule
+    \texttt{user\_id}, \texttt{transaction\_id}, \texttt{created\_at}, \texttt{updated\_at} & Terbuka & Teks biasa (\textit{string} dan stempel waktu UTC) & Tabel \texttt{accounts} dan \texttt{transactions} \\
+    \texttt{product\_id}, \texttt{discount\_code}, harga, tarif diskon & Terbuka & JSON katalog di memori (baca-saja) & \texttt{config/catalog.json} (tidak disimpan per transaksi) \\
+    \texttt{params\_b64}, \texttt{public\_key\_b64}, \texttt{relin\_key\_b64} & Artefak publik & Biner Lattigo berkode Base64 standar & Tabel \texttt{accounts} \\
+    \texttt{balance\_ct\_b64} & Sensitif & \textit{Ciphertext} CKKS berkode Base64 standar & Tabel \texttt{accounts} \\
+    \texttt{quantity\_ct\_b64}, \texttt{amount\_ct\_b64}, \nolinkurl{quantities_ct_b64} & Sensitif & \textit{Ciphertext} CKKS sementara saat permintaan & Hanya diproses di memori, tidak disimpan \\
+    \texttt{bill\_ct\_b64}, \texttt{metadata\_ct\_b64} & Sensitif & \textit{Ciphertext} CKKS berkode Base64 standar & Tabel \texttt{transactions} \\
+    \texttt{secret\_key} & Sangat rahasia & Tidak pernah dikirim ke server & Hanya di penyimpanan lokal klien \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Rancangan \textit{backend} menerapkan prinsip tanpa kebocoran teks biasa (\textit{zero plaintext leak}). Tabel \texttt{accounts} dan \texttt{transactions} tidak memiliki kolom angka saldo, nominal isi ulang, kuantitas, atau harga tagihan dalam bentuk terbuka. Pencatatan log server juga dibatasi hanya pada informasi operasional seperti \textit{port} layanan dan jalur basis data, tanpa pernah mencetak isi muatan \textit{ciphertext} ataupun nilai transaksi.
 
 \section{Kontrak REST API}
-\lipsum[12][1-4]
+Layanan \textit{backend} menyediakan delapan \textit{endpoint} HTTP di atas \textit{port} \texttt{8080} menggunakan \textit{router} pustaka standar Go \texttt{net/http}. Lima \textit{endpoint} inti melayani alur wajib aktivasi akun, pemeriksaan saldo, isi ulang saldo, pembelian dengan diskon, serta pengambilan riwayat transaksi. Tiga \textit{endpoint} pelengkap melayani pemeriksaan kesehatan layanan, pembacaan katalog produk dan diskon, serta fitur bonus evaluasi paralel berbasis \textit{SIMD batching}. Ringkasan seluruh \textit{endpoint} tercantum pada Tabel~\ref{tab:kontrak-api}.
+
+\begin{table}[H]
+  \centering
+  \caption{Ringkasan kontrak REST API layanan \textit{backend} pada \textit{port} \texttt{8080}.}
+  \label{tab:kontrak-api}
+  \footnotesize
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.2cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}p{3.4cm}}
+    \toprule
+    \textbf{Metode dan \textit{Endpoint}} & \textbf{Fungsi} & \textbf{Masukan Utama} & \textbf{Keluaran Sukses} \\
+    \midrule
+    \texttt{GET /health} & Pemeriksaan status layanan & Tanpa \textit{body} & \texttt{200 OK}: \texttt{status}, \texttt{service} \\
+    \texttt{GET /catalog} & Daftar produk dan aturan diskon & Tanpa \textit{body} & \texttt{200 OK}: \texttt{products[]}, \texttt{discounts[]} \\
+    \texttt{POST /activate} & Aktivasi akun dengan artefak publik dan saldo awal terenkripsi & \nolinkurl{user_id}, \nolinkurl{params_b64}, \nolinkurl{public_key_b64}, \nolinkurl{relin_key_b64}, \nolinkurl{initial_balance_ct_b64} & \texttt{201 Created}: \nolinkurl{status}, \nolinkurl{user_id}, \nolinkurl{balance_ct_b64} \\
+    \nolinkurl{GET /balance/{user_id}} & Mengambil \textit{ciphertext} saldo terkini & \textit{Path} \texttt{user\_id} & \texttt{200 OK}: \nolinkurl{user_id}, \nolinkurl{balance_ct_b64} \\
+    \texttt{POST /topup} & Menambah saldo secara homomorfik & \nolinkurl{user_id}, \nolinkurl{amount_ct_b64} & \texttt{200 OK}: \nolinkurl{user_id}, \nolinkurl{balance_ct_b64} (+ \nolinkurl{X-Eval-Time-Ns}) \\
+    \texttt{POST /transact} & Evaluasi tagihan $t = (p \cdot q \cdot (1 - d)) - k$, pembaruan saldo, dan pencatatan riwayat atomik & \nolinkurl{user_id}, \nolinkurl{product_id}, \nolinkurl{discount_code}, \nolinkurl{quantity_ct_b64}, \nolinkurl{metadata_ct_b64} & \texttt{200 OK}: \nolinkurl{transaction_id}, \nolinkurl{bill_ct_b64}, \nolinkurl{balance_ct_b64} (+ \nolinkurl{X-Eval-Time-Ns}) \\
+    \nolinkurl{GET /transactions/{user_id}} & Riwayat transaksi terurut kronologis (\textit{query} \texttt{limit} dan \texttt{offset}) & \textit{Path} \texttt{user\_id}, opsional \nolinkurl{?limit=&offset=} & \texttt{200 OK}: \nolinkurl{user_id}, \nolinkurl{transactions[]} \\
+    \texttt{POST /batch-quote} (Bonus) & Evaluasi beberapa tagihan paralel dalam satu \textit{ciphertext} vektor SIMD tanpa mengubah saldo & \nolinkurl{user_id}, \nolinkurl{items[{product_id, discount_code}]}, \nolinkurl{quantities_ct_b64} & \texttt{200 OK}: \texttt{count}, \nolinkurl{bills_ct_b64} (+ \nolinkurl{X-Eval-Time-Ns}) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Setiap respons kesalahan mengembalikan objek JSON seragam berformat \texttt{\{"error": "<pesan>"\}} dengan kode status HTTP yang konsisten mengikuti semantik RFC 9110\subcite{rfc9110}. Kode \texttt{400 Bad Request} dikembalikan apabila JSON rusak, terdapat \textit{field} asing seperti \texttt{secret\_key\_b64} atau nominal \textit{plaintext}, \textit{field} wajib kosong, Base64 tidak sah, atau deserialisasi artefak kriptografi gagal. Kode \texttt{404 Not Found} menandakan akun belum diaktifkan atau \texttt{product\_id} serta \texttt{discount\_code} tidak terdaftar pada katalog. Kode \texttt{409 Conflict} digunakan saat aktivasi ulang akun yang sudah ada, sedangkan \texttt{413 Payload Too Large} dikembalikan apabila ukuran \textit{body} melampaui batas 128 MiB.
 
 \subsection{Aktivasi Akun dan Pemeriksaan Saldo}
-\lipsum[13][1-3]
+Aktivasi akun melalui \texttt{POST /activate} menerima \texttt{user\_id}, tiga artefak publik CKKS (\texttt{params\_b64}, \texttt{public\_key\_b64}, dan \texttt{relin\_key\_b64}), serta \texttt{initial\_balance\_ct\_b64} yang berisi enkripsi nilai nol dari klien. Sebelum menyentuh basis data, server memvalidasi seluruh string Base64 dan memanggil \texttt{ValidateArtifacts} serta \texttt{ValidateCiphertext} pada \texttt{crypto.ServerEvaluator}. Apabila \texttt{user\_id} sudah terdaftar, server menolak permintaan dengan kode \texttt{409 Conflict} tanpa menimpa kunci atau saldo lama. Pemeriksaan saldo melalui \texttt{GET /balance/\{user\_id\}} membaca kolom \texttt{balance\_ct\_b64} dari tabel \texttt{accounts} dan mengembalikan \texttt{404 Not Found} jika akun belum diaktifkan.
 
 \subsection{Isi Ulang Saldo, Pembelian, dan Riwayat}
-\lipsum[14][1-3]
+Layanan \texttt{POST /topup} memvalidasi \texttt{amount\_ct\_b64} terhadap parameter akun, memanggil \texttt{EvalTopup} untuk menjumlahkan saldo lama dengan nominal isi ulang secara homomorfik, lalu memperbarui \texttt{balance\_ct\_b64} pada tabel \texttt{accounts}. Pada \texttt{POST /transact}, server mencari harga produk $p$ dan aturan diskon $(d, k)$ dari katalog; string kosong atau \texttt{"NONE"} pada \texttt{discount\_code} dipetakan ke tanpa diskon ($d = 0$ dan $k = 0$). Setelah \texttt{quantity\_ct\_b64} dan \texttt{metadata\_ct\_b64} divalidasi, \texttt{EvalTransact} menghitung tagihan $t = (p \cdot q \cdot (1 - d)) - k$ dan saldo baru $\text{balance}' = \text{balance} - t$, lalu keduanya disimpan atomik bersama catatan riwayat yang dapat diambil kembali melalui \texttt{GET /transactions/\{user\_id\}} dengan dukungan paginasi \texttt{limit} dan \texttt{offset}.
+
+Pada \textit{endpoint} bonus \texttt{POST /batch-quote}, setiap elemen \texttt{items[i]} berkorespondensi satu-ke-satu dengan slot ke-$i$ pada vektor \textit{ciphertext} \texttt{quantities\_ct\_b64} dan menghasilkan tagihan pada slot ke-$i$ di \texttt{bills\_ct\_b64}. Slot sisa pada indeks $i \ge \text{len}(\texttt{items})$ diisi nol (\textit{zero padding}), sedangkan batas kapasitas slot mengikuti profil akun (4.096 slot untuk \texttt{profile\_a} dan 8.192 slot untuk \texttt{profile\_b}) dengan batas atas server bawaan 8.192 slot yang dapat dikonfigurasi melalui variabel lingkungan \texttt{MAX\_BATCH\_SLOTS}. Ketiga \textit{endpoint} evaluasi (\texttt{POST /topup}, \texttt{POST /transact}, dan \texttt{POST /batch-quote}) menyertakan \textit{header} respons \texttt{X-Eval-Time-Ns} yang mencatat durasi evaluasi kriptografi murni di server dalam nanodetik tanpa latensi jaringan atau akses basis data.
 
 \section{Penyimpanan Saldo dan Riwayat}
-\lipsum[15][1-4]
+Server menyimpan seluruh keadaan akun dan riwayat transaksi pada satu berkas basis data SQLite (\texttt{store.db}) yang dikelola oleh modul \texttt{server/db.go} menggunakan \textit{driver} Go murni \texttt{modernc.org/sqlite} tanpa ketergantungan CGO. Skema basis data pada \texttt{server/schema.sql} terdiri atas dua tabel yang saling terhubung melalui kunci asing (\textit{foreign key}) pada kolom \texttt{user\_id}, dilengkapi indeks gabungan \texttt{idx\_transactions\_user\_seq(user\_id, seq)} untuk mempercepat pembacaan riwayat secara berurutan seperti pada Gambar~\ref{fig:backend-erd}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{backend_erd.png}
+  \caption{Skema relasional basis data SQLite (tabel \texttt{accounts} dan \texttt{transactions}) pada layanan \textit{backend}.}
+  \label{fig:backend-erd}
+\end{figure}
+
+Saat inisialisasi \texttt{NewStore}, server mengaktifkan \texttt{PRAGMA foreign\_keys = ON}, \texttt{PRAGMA busy\_timeout = 5000}, serta \texttt{PRAGMA journal\_mode = WAL}\subcite{sqlitewal} untuk basis data berbasis berkas agar pembacaan dan penulisan lebih andal serta tahan terhadap penghentian mendadak. Kumpulan koneksi dibatasi menjadi satu koneksi terbuka (\texttt{SetMaxOpenConns(1)} dan \texttt{SetMaxIdleConns(1)}) agar penulisan SQLite bebas dari konflik kunci berkas internal. Ketika \texttt{POST /transact} selesai mengevaluasi tagihan dan saldo baru, metode \texttt{CommitTransaction} menjalankan pembaruan kolom \texttt{balance\_ct\_b64} pada tabel \texttt{accounts} dan penyisipan baris baru ke tabel \texttt{transactions} di dalam satu transaksi SQL (\texttt{BeginTx} dan \texttt{Commit}) dengan \textit{rollback} otomatis bila salah satu pernyataan gagal.
+
+Untuk mencegah kondisi balapan (\textit{race condition}) atau pembaruan yang hilang (\textit{lost update}) ketika dua permintaan \texttt{POST /topup} atau \texttt{POST /transact} untuk akun yang sama tiba bersamaan, \texttt{StoreService} menggunakan mekanisme penguncian \textit{mutex} bergaris (\textit{striped mutex}) sebanyak 64 \textit{stripe} berbasis hash FNV-1a terhadap \texttt{user\_id}. Dengan cara ini, operasi baca saldo, evaluasi homomorfik, dan tulis saldo untuk satu akun berlangsung secara serial, sedangkan permintaan dari akun yang berbeda tetap dapat diproses secara paralel.
 
 \section{Siklus Kunci}
+% TODO [Tim Klien & Kriptografi]: Lengkapi siklus pembangkitan, penyimpanan lokal, ekspor/impor arsip kunci di klien.
+% Catatan sisi backend: server hanya menerima params_b64, public_key_b64, dan relin_key_b64 satu kali saat POST /activate,
+% memvalidasinya melalui ServerEvaluator.ValidateArtifacts, lalu menyimpannya permanen di tabel accounts dan menolak penimpaan ulang (HTTP 409).
 \lipsum[16][1-4]

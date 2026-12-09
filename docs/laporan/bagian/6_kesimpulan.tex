@@ -1,7 +1,14 @@
 \chapter{KESIMPULAN DAN SARAN PENGEMBANGAN}
 
 \section{Kesimpulan}
+% TODO [Seluruh Kelompok]: Rangkum kesimpulan keseluruhan setelah bagian kriptografi, klien, dan benchmark selesai.
+% Ringkasan sementara sisi backend: layanan REST API server toko daring pada port 8080 beserta penyimpanan persisten SQLite WAL,
+% validasi ketat, isolasi akun, dan endpoint bonus SIMD batching POST /batch-quote telah diimplementasikan serta lulus seluruh
+% 21 suite pengujian integrasi tanpa kebocoran data plaintext.
 \lipsum[36][1-4]
 
 \section{Saran Pengembangan}
-\lipsum[37][1-4]
+Pada sisi layanan \textit{backend}, perlindungan terhadap serangan \textit{replay} dapat ditambahkan dengan mewajibkan \textit{header} atau \textit{field} \textit{idempotency key} per permintaan yang dicatat dalam tabel khusus di SQLite agar permintaan ulang dengan pengenal sama mengembalikan respons sebelumnya tanpa mengevaluasi ulang saldo. Untuk mendeteksi serangan \textit{rollback} oleh server yang dikompromikan, respons saldo dan riwayat dapat dilengkapi nomor urut monotonik serta mekanisme verifikasi status tepercaya di sisi klien.
+
+Selain itu, komunikasi antara klien dan server pada lingkungan produksi perlu diamankan dengan TLS serta autentikasi permintaan berbasis token atau tanda tangan klien agar pihak luar tidak dapat memanggil \texttt{POST /topup} atau \texttt{POST /transact} atas nama \texttt{user\_id} milik pengguna lain. Penambahan pembatasan laju permintaan (\textit{rate limiting}) per akun dan migrasi ke basis data klien-server dengan replikasi juga layak dipertimbangkan apabila jumlah pengguna bersamaan meningkat melampaui kapasitas satu berkas SQLite lokal.
+% TODO [Tim Kriptografi & Klien]: Tambahkan saran pengembangan dari sisi kriptografi dan antarmuka klien.
